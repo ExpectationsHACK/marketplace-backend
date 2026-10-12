@@ -72,7 +72,7 @@ describe('validateEnv', () => {
   const base = { DATABASE_URL: 'file:./dev.db', JWT_SECRET: 'x'.repeat(32) };
 
   it('fills defaults', () => {
-    expect(validateEnv(base)).toMatchObject({ PORT: 4000, JWT_EXPIRES_IN: '7d', OTP_DEV_ECHO: false, PUBLIC_BASE_URL: 'http://localhost:4000' });
+    expect(validateEnv(base)).toMatchObject({ PORT: 4000, JWT_EXPIRES_IN: '15m', REFRESH_TOKEN_DAYS: 30, OTP_DEV_ECHO: false, PUBLIC_BASE_URL: 'http://localhost:4000' });
   });
 
   it('lists every problem at once', () => {

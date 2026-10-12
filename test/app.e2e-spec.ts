@@ -5,6 +5,7 @@ import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/main.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { normalizePhone } from '../src/common/phone.js';
 
 let app: NestExpressApplication;
 let prisma: PrismaService;
@@ -833,5 +834,53 @@ describe('SMS spend watch', () => {
     expect(after.days.at(-1).sent).toBe(before.days.at(-1).sent + 1);
 
     await api().get('/api/admin/sms/usage').set(bearer(user.token)).expect(403);
+  });
+});
+
+describe('sessions', () => {
+  const login = async (phone: string, device: string) => {
+    // Skip the 30-second resend cooldown: this test signs the same number in three times.
+    await prisma.otpCode.deleteMany({ where: { phone: normalizePhone(phone) } });
+    const sent = await api().post('/api/auth/otp/request').send({ phone }).expect(200);
+    return (await api().post('/api/auth/otp/verify').send({ phone, code: sent.body.devCode, name: 'Session Tester', device }).expect(200)).body;
+  };
+
+  it('rotates refresh tokens, spots a reused one, and signs out everywhere', async () => {
+    const phone = '+256 790 000 100';
+    const first = await login(phone, 'Chrome on Android');
+    expect(first).toMatchObject({ tokenType: 'Bearer', expiresIn: expect.any(Number) });
+    expect(first.refreshToken).toEqual(expect.any(String));
+
+    // Rotation: a new pair; the old token still works inside the grace window, without a new refresh token.
+    const second = (await api().post('/api/auth/refresh').send({ refreshToken: first.refreshToken }).expect(200)).body;
+    expect(second.refreshToken).not.toBe(first.refreshToken);
+    const grace = (await api().post('/api/auth/refresh').send({ refreshToken: first.refreshToken }).expect(200)).body;
+    expect(grace.refreshToken).toBeUndefined();
+    await api().get('/api/me').set(bearer(grace.accessToken)).expect(200);
+
+    // After the grace window, the old token is treated as stolen and the session ends.
+    await prisma.session.updateMany({ where: { userId: first.user.id }, data: { rotatedAt: new Date(Date.now() - 120_000) } });
+    await api().post('/api/auth/refresh').send({ refreshToken: first.refreshToken }).expect(401);
+    await api().post('/api/auth/refresh').send({ refreshToken: second.refreshToken }).expect(401);
+    await api().get('/api/me').set(bearer(second.accessToken)).expect(401);
+
+    // Two devices; one signs the other out, then signs out everywhere.
+    const phoneA = await login(phone, 'Phone');
+    const laptop = await login(phone, 'Laptop');
+    const list = (await api().get('/api/me/sessions').set(bearer(laptop.accessToken)).expect(200)).body;
+    expect(list.map((s: { device: string; current: boolean }) => [s.device, s.current])).toEqual([
+      ['Laptop', true],
+      ['Phone', false],
+    ]);
+    await api().delete(`/api/me/sessions/${list[1].id}`).set(bearer(laptop.accessToken)).expect(204);
+    await api().get('/api/me').set(bearer(phoneA.accessToken)).expect(401);
+    await api().post('/api/auth/refresh').send({ refreshToken: phoneA.refreshToken }).expect(401);
+
+    await api().post('/api/auth/logout-all').set(bearer(laptop.accessToken)).expect(204);
+    await api().get('/api/me').set(bearer(laptop.accessToken)).expect(401);
+    await api().post('/api/auth/refresh').send({ refreshToken: laptop.refreshToken }).expect(401);
+
+    // Signing out one device is idempotent.
+    await api().post('/api/auth/logout').send({ refreshToken: laptop.refreshToken }).expect(204);
   });
 });

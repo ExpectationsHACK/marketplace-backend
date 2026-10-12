@@ -65,9 +65,9 @@ Listing expiry is computed from `expiresAt`, and moderator takedowns are recorde
 ## Identity and sessions
 
 1. The phone number is the identity. `POST /auth/otp/request` creates a 6-digit code and texts it through `SmsService` (`SMS_PROVIDER`). In development the `log` provider writes it to the server log, plus the response when `OTP_DEV_ECHO=true`. With a real provider, codes never appear in logs. The code expires in 5 minutes; a number can get one every 30 seconds and 5 an hour.
-2. `POST /auth/otp/verify` checks the code (5 tries), creates the account on first sign-in (a name is required), and marks the phone verified. It returns a 7-day HS256 JWT holding `sub` and `role`.
-3. The web app stores that token in an httpOnly cookie. On every request the guard re-reads the user, so a deleted account or changed role applies at once. A token the API refuses is a 401 even on public routes; the web app then retries without it and clears the cookie.
-4. There are no refresh tokens and no server-side revocation yet. Signing out deletes the cookie, but a stolen token stays valid until it expires.
+2. `POST /auth/otp/verify` checks the code (5 tries), creates the account on first sign-in (a name is required), and marks the phone verified. It opens a device `Session` and returns a short-lived HS256 JWT (`sub`, `role`, `sid`, `ver`; 15 minutes by default) and a rotating refresh token, stored only as a hash.
+3. The web app stores that token in an httpOnly cookie. On every request the guard re-reads the user in one query, along with its token version and whether the token's session is still live, so a deleted account, a changed role, a signed-out device or "sign out everywhere" applies at once. A token the API refuses is a 401 even on public routes; the web app then retries without it and clears the cookie.
+4. The web app's `proxy.ts` trades the refresh token for a new pair shortly before the access token expires. A refresh token used again more than a minute after it was rotated is treated as stolen and ends its session. Signing out ends the session at the API, not just the cookie; `/account/devices` lists sessions and can sign out one or all.
 
 ## Security model
 
@@ -103,7 +103,8 @@ Listing expiry is computed from `expiresAt`, and moderator takedowns are recorde
 | --- | --- | --- |
 | `DATABASE_URL` | — | Required. `file:./dev.db` for SQLite |
 | `JWT_SECRET` | — | Required, at least 32 characters. Also keys the code hashes |
-| `JWT_EXPIRES_IN` | `7d` | |
+| `JWT_EXPIRES_IN` | `15m` | Access-token lifetime. Keep it short: refresh tokens keep people signed in |
+| `REFRESH_TOKEN_DAYS` | `30` | A device stays signed in this long after its last use |
 | `PORT` | `4000` | |
 | `FRONTEND_ORIGIN` | `http://localhost:3000` | CORS. The web app proxies, so browsers don't need it |
 | `PUBLIC_BASE_URL` | `http://localhost:$PORT` | |

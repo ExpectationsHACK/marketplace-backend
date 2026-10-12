@@ -11,6 +11,8 @@ export interface Env {
   PUBLIC_BASE_URL: string;
   JWT_SECRET: string;
   JWT_EXPIRES_IN: string;
+  /** How long a device stays signed in without being used. */
+  REFRESH_TOKEN_DAYS: number;
   OTP_DEV_ECHO: boolean;
   UPLOAD_DIR: string;
   /** ID documents and selfies: never served statically, only streamed to moderators. */
@@ -79,7 +81,7 @@ export function validateEnv(raw: Record<string, unknown>): Env {
   const unitCost = Number(str('SMS_UNIT_COST', '0'));
   if (!Number.isFinite(unitCost) || unitCost < 0) errors.push('SMS_UNIT_COST must be a number, 0 or more');
   const webhook = str('SMS_ALERT_WEBHOOK_URL', '');
-  if (webhook && !/^https:\/\//.test(webhook)) errors.push('SMS_ALERT_WEBHOOK_URL must be an https:// URL');
+  if (webhook && !webhook.startsWith('https://')) errors.push('SMS_ALERT_WEBHOOK_URL must be an https:// URL');
 
   const env: Env = {
     NODE_ENV: nodeEnv,
@@ -88,7 +90,8 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     FRONTEND_ORIGIN: str('FRONTEND_ORIGIN', 'http://localhost:3000'),
     PUBLIC_BASE_URL: str('PUBLIC_BASE_URL', `http://localhost:${port}`),
     JWT_SECRET: jwtSecret,
-    JWT_EXPIRES_IN: str('JWT_EXPIRES_IN', '7d'),
+    JWT_EXPIRES_IN: str('JWT_EXPIRES_IN', '15m'),
+    REFRESH_TOKEN_DAYS: count('REFRESH_TOKEN_DAYS', '30'),
     OTP_DEV_ECHO: otpDevEcho,
     UPLOAD_DIR: str('UPLOAD_DIR', './uploads'),
     PRIVATE_UPLOAD_DIR: str('PRIVATE_UPLOAD_DIR', './private-uploads'),

@@ -1,6 +1,7 @@
-import { Body, Controller, Global, HttpCode, Injectable, Module, Post, UnprocessableEntityException } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
-import { ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, Global, HttpCode, Injectable, Module, Param, Post, UnprocessableEntityException } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { CurrentUser, RequireAuth, type AuthUser } from '../common/auth.js';
+import { SessionsService } from './sessions.service.js';
 import { Throttle } from '@nestjs/throttler';
 import { IsNotEmpty, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
 import { normalizePhone } from '../common/phone.js';
@@ -28,10 +29,26 @@ export class VerifyCodeDto extends RequestCodeDto {
   @IsNotEmpty()
   @MaxLength(80)
   name?: string;
+
+  /** A label for the sessions list, e.g. "Chrome on Android". */
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  device?: string;
+}
+
+export class RefreshDto {
+  @IsString()
+  @Length(20, 200)
+  refreshToken: string;
 }
 
 export interface AuthResult {
   accessToken: string;
+  /** Trade it at POST /auth/refresh for a new pair before the access token runs out. */
+  refreshToken: string;
+  /** Seconds the access token lives. */
+  expiresIn: number;
   tokenType: 'Bearer';
   isNewUser: boolean;
   user: MeUser;
@@ -42,7 +59,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly otp: OtpService,
-    private readonly jwt: JwtService,
+    private readonly sessions: SessionsService,
   ) {}
 
   requestCode(phone: string) {
@@ -64,8 +81,11 @@ export class AuthService {
       ? await this.prisma.user.update({ where: { id: existing.id }, data: { phoneVerified: true } })
       : await this.prisma.user.create({ data: { phone, name: dto.name!.trim(), phoneVerified: true } });
 
+    const tokens = await this.sessions.create(user, dto.device?.trim() ?? '');
     return {
-      accessToken: await this.jwt.signAsync({ sub: user.id, role: user.role }),
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken!,
+      expiresIn: tokens.expiresIn,
       tokenType: 'Bearer',
       isNewUser: !existing,
       user: toMe(user),
@@ -76,7 +96,10 @@ export class AuthService {
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly sessions: SessionsService,
+  ) {}
 
   /** Text a 6-digit sign-in code to this phone. */
   @Post('otp/request')
@@ -94,12 +117,57 @@ export class AuthController {
   verify(@Body() dto: VerifyCodeDto): Promise<AuthResult> {
     return this.auth.verify(dto);
   }
+
+  /** A new access token, and a new refresh token (the old one stops working after a minute). */
+  @Post('refresh')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  refresh(@Body() dto: RefreshDto) {
+    return this.sessions.refresh(dto.refreshToken);
+  }
+
+  /** Sign out this device. */
+  @Post('logout')
+  @HttpCode(204)
+  logout(@Body() dto: RefreshDto) {
+    return this.sessions.revokeByToken(dto.refreshToken);
+  }
+
+  /** Sign out everywhere: every device, and every access token, at once. */
+  @Post('logout-all')
+  @HttpCode(204)
+  @RequireAuth()
+  @ApiBearerAuth()
+  logoutAll(@CurrentUser() user: AuthUser) {
+    return this.sessions.revokeAll(user);
+  }
+}
+
+@ApiTags('me')
+@ApiBearerAuth()
+@RequireAuth()
+@Controller('me/sessions')
+export class SessionsController {
+  constructor(private readonly sessions: SessionsService) {}
+
+  /** Devices signed in to this account, most recently used first. */
+  @Get()
+  list(@CurrentUser() user: AuthUser) {
+    return this.sessions.list(user);
+  }
+
+  /** Sign out one device. */
+  @Delete(':id')
+  @HttpCode(204)
+  revoke(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.sessions.revoke(user, id);
+  }
 }
 
 @Global()
 @Module({
-  controllers: [AuthController],
-  providers: [AuthService, OtpService],
+  controllers: [AuthController, SessionsController],
+  providers: [AuthService, OtpService, SessionsService],
   exports: [OtpService],
 })
 export class AuthModule {}

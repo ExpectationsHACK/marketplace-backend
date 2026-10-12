@@ -86,9 +86,12 @@ model User {
   role          Role     @default(USER)
   /// Computed from real replies, e.g. "usually replies within an hour"; null until there are enough.
   responseTime  String?
+  /// Bumped by "sign out everywhere": access tokens carry it, and older ones stop working at once.
+  tokenVersion  Int      @default(0)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
+  sessions          Session[]
   storefront        Storefront?
   listings          Listing[]
   reviewsGiven      Review[]                  @relation("ReviewFrom")
@@ -277,6 +280,25 @@ enum OfferStatus {
   ACCEPTED
   DECLINED
   WITHDRAWN
+}
+
+/// One signed-in device. The refresh token is stored hashed and rotates on every use; presenting
+/// the previous one again (after a short grace for parallel requests) means it was copied, and ends the session.
+model Session {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash    String    @unique
+  previousHash String?   @unique
+  rotatedAt    DateTime?
+  /// e.g. "Chrome on Android", for the sessions list.
+  device       String    @default("")
+  createdAt    DateTime  @default(now())
+  lastUsedAt   DateTime  @default(now())
+  expiresAt    DateTime
+  revokedAt    DateTime?
+
+  @@index([userId])
 }
 
 /// "I don't want to hear from this person." Stops messages both ways while it stands.

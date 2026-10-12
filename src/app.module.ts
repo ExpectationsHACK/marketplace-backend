@@ -30,7 +30,7 @@ import { SmsModule } from './sms/sms.module.js';
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) => ({
         secret: config.get('JWT_SECRET', { infer: true }),
-        signOptions: { expiresIn: config.get('JWT_EXPIRES_IN', { infer: true }) as `${number}d` },
+        signOptions: { expiresIn: config.get('JWT_EXPIRES_IN', { infer: true }) as `${number}m` },
       }),
     }),
     // Generous default; sign-in endpoints tighten it with @Throttle.

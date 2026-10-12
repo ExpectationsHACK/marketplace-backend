@@ -16,11 +16,17 @@ import { PrismaService } from '../prisma/prisma.service.js';
 export interface AuthUser {
   id: string;
   role: Role;
+  /** The device session behind this token (absent on tokens issued before sessions existed). */
+  sessionId?: string;
 }
 
 export interface JwtPayload {
   sub: string;
   role: Role;
+  /** Session id: signing that device out ends this token too. */
+  sid?: string;
+  /** The user's tokenVersion when issued; "sign out everywhere" bumps it. */
+  ver?: number;
 }
 
 type AuthedRequest = Request & { user?: AuthUser };
@@ -70,9 +76,20 @@ export class AuthGuard implements CanActivate {
       } catch {
         throw new UnauthorizedException('Invalid or expired token');
       }
-      const user = await this.prisma.user.findUnique({ where: { id: payload.sub }, select: { id: true, role: true } });
+      // One query: the account, its token version, and whether this device is still signed in.
+      const user = await this.prisma.user.findUnique({
+        where: { id: payload.sub },
+        select: {
+          id: true,
+          role: true,
+          tokenVersion: true,
+          ...(payload.sid ? { sessions: { where: { id: payload.sid, revokedAt: null }, select: { id: true } } } : {}),
+        },
+      });
       if (!user) throw new UnauthorizedException('Account no longer exists');
-      req.user = user;
+      if ((payload.ver ?? 0) !== user.tokenVersion) throw new UnauthorizedException('Signed out everywhere. Sign in again.');
+      if (payload.sid && !user.sessions?.length) throw new UnauthorizedException('This device was signed out. Sign in again.');
+      req.user = { id: user.id, role: user.role, sessionId: payload.sid };
     }
 
     if (required && !req.user) throw new UnauthorizedException('Sign in to do this');

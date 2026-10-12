@@ -34,7 +34,7 @@ Sign-in is by phone number with a one-time code, texted through `SMS_PROVIDER` (
 curl -s -X POST localhost:4000/api/auth/otp/request -H "content-type: application/json" -d '{"phone":"+234 802 314 8890"}'
 # {"sent":true,"expiresInSeconds":300,"devCode":"478977"}
 curl -s -X POST localhost:4000/api/auth/otp/verify -H "content-type: application/json" -d '{"phone":"+234 802 314 8890","code":"478977"}'
-# {"accessToken":"eyJ…","tokenType":"Bearer","isNewUser":false,"user":{"id":"u1","name":"Amara Chukwu",…}}
+# {"accessToken":"eyJ…","refreshToken":"…","expiresIn":900,"tokenType":"Bearer","isNewUser":false,"user":{"id":"u1","name":"Amara Chukwu",…}}
 ```
 
 `+234 802 314 8890` is Amara (`u1`), the frontend's signed-in demo user, who has a shop, listings and chats. Any other number creates a new account when you send a `name` along with the code.
@@ -99,7 +99,7 @@ Each feature is a single `*.module.ts` holding its DTOs, service, controller and
 | SMS | Africa's Talking or Twilio (`src/sms/senders.ts`), with a daily count, an admin alert and an optional hard cap | Send a test text from staging first: the request shapes follow each provider's public API but haven't been run against a live account here. WhatsApp delivery would be another `SmsSender`. |
 | Database | SQLite file | Use Postgres. See below. |
 | File storage | Local disk (`UPLOAD_DIR`) | Use object storage such as S3 or Supabase Storage. Only the upload handler in `src/uploads/uploads.module.ts` changes, because records store URLs. |
-| Sessions | One 7-day access token; signing out only deletes the cookie | Refresh tokens, and server-side revocation (a token version on the user) for sign-out-everywhere. |
+| Sessions | 15-minute access tokens, rotating refresh tokens with reuse detection, per-device sign-out and sign-out-everywhere | Nothing required. Optionally, prune ended `Session` rows on a schedule. |
 | Rate limits | In memory, per process | A shared store (Redis) once there's more than one API process. |
 | Custom domains | Saved as `PENDING` | Check DNS and issue SSL certificates, then set `VERIFIED`. |
 | Plans | `plan` is stored and shown | Billing. No prices or limits have been decided, so none are enforced. |

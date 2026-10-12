@@ -6,7 +6,7 @@ Every endpoint the Sokoni frontend needs, with its request and response. The exa
 - **Interactive docs:** `http://localhost:4000/api/docs` (Swagger UI); the OpenAPI JSON is at `/api/docs-json`. On by default in development, off in production unless `SWAGGER_ENABLED=true`.
 - **Uploaded photos** are served outside the prefix: `http://localhost:4000/uploads/<file>`. ID documents are never served there; see [Verification](#verification).
 
-There are 83 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
+There are 88 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
 
 ---
 
@@ -15,7 +15,7 @@ There are 83 operations. The [index](#endpoint-index) lists them all, and [How t
 | Topic | Rule |
 | --- | --- |
 | Format | JSON in and out. The only exception is `POST /uploads`, which takes `multipart/form-data`. |
-| Auth | `Authorization: Bearer <accessToken>`, issued by [`POST /auth/otp/verify`](#post-authotpverify). Tokens last 7 days (`JWT_EXPIRES_IN`) and there are no refresh tokens yet: sign in again when you get a 401. |
+| Auth | `Authorization: Bearer <accessToken>`, issued by [`POST /auth/otp/verify`](#post-authotpverify). Access tokens are short-lived (`JWT_EXPIRES_IN`, default 15 minutes); trade the refresh token at [`POST /auth/refresh`](#sessions-and-refresh-tokens) for a new pair before then. |
 | Public reads | Endpoints without 🔒 work signed out. Sending a token is harmless and lets the owner or a moderator see their own removed listings. |
 | Dates | ISO 8601 strings in UTC, for example `"2026-09-01T00:00:00.000Z"`. |
 | Money | `price` is an integer in whole currency units: `380000` with `"currency": "NGN"` means ₦380,000. Currencies are `NGN`, `GHS`, `KES` and `UGX`. A listing with no `price` is "contact for price". |
@@ -205,7 +205,12 @@ interface Page<T> {
 | Method | Path | | Purpose |
 | --- | --- | --- | --- |
 | POST | [`/auth/otp/request`](#post-authotprequest) | | Text a sign-in code to a phone number |
-| POST | [`/auth/otp/verify`](#post-authotpverify) | | Exchange the code for a token, creating the account if needed |
+| POST | [`/auth/otp/verify`](#post-authotpverify) | | Exchange the code for tokens, creating the account if needed |
+| POST | [`/auth/refresh`](#sessions-and-refresh-tokens) | | New access and refresh tokens for a refresh token |
+| POST | [`/auth/logout`](#sessions-and-refresh-tokens) | | Sign out this device (ends its refresh token) |
+| POST | [`/auth/logout-all`](#sessions-and-refresh-tokens) | 🔒 | Sign out everywhere |
+| GET | [`/me/sessions`](#sessions-and-refresh-tokens) | 🔒 | Signed-in devices |
+| DELETE | [`/me/sessions/:id`](#sessions-and-refresh-tokens) | 🔒 | Sign out one device |
 | GET | [`/listings`](#get-listings) | | Browse and filter live listings (paged) |
 | POST | [`/listings`](#post-listings) | 🔒 | Post an ad |
 | GET | [`/listings/:id`](#get-listingsid) | | One listing |
@@ -313,10 +318,10 @@ Codes are 6 digits, expire after 5 minutes, allow 5 attempts and work once. A ne
 ### POST /auth/otp/verify
 
 ```json
-{ "phone": "+234 802 314 8890", "code": "478977", "name": "Amara Chukwu" }
+{ "phone": "+234 802 314 8890", "code": "478977", "name": "Amara Chukwu", "device": "Chrome on Android" }
 ```
 
-`name` (at most 80 characters) is required only the first time a number signs in. Without it, a new number gets a **422** with `code: "NAME_REQUIRED"`, and the code stays valid so you can resend it with the name. The 422 only comes after the code checks out, so it can't be used to find out which numbers have accounts.
+`device` (optional, at most 60 characters) labels the session in the signed-in devices list. `name` (at most 80 characters) is required only the first time a number signs in. Without it, a new number gets a **422** with `code: "NAME_REQUIRED"`, and the code stays valid so you can resend it with the name. The 422 only comes after the code checks out, so it can't be used to find out which numbers have accounts.
 
 A wrong code is a **400** (`"That code is not right"`), as is an expired one or one that was never requested. After 5 wrong tries the code is locked: **429**.
 
@@ -325,6 +330,8 @@ A wrong code is a **400** (`"That code is not right"`), as is an expired one or 
 ```json
 {
   "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9…",
+  "refreshToken": "n3Xq…",
+  "expiresIn": 900,
   "tokenType": "Bearer",
   "isNewUser": false,
   "user": {
@@ -343,6 +350,17 @@ A wrong code is a **400** (`"That code is not right"`), as is an expired one or 
 ```
 
 Signing in with a code also marks the phone as verified (`phoneVerified: true`).
+
+### Sessions and refresh tokens
+
+Each sign-in is a device session: a short-lived JWT access token (`sub`, `role`, `sid` for the session, `ver` for the account's token version) and an opaque refresh token, stored only as a hash and good for `REFRESH_TOKEN_DAYS` (30) since its last use.
+
+- `POST /auth/refresh` with `{ "refreshToken": "…" }` → **200** `{ accessToken, refreshToken, expiresIn }`. The refresh token **rotates**: keep the new one. The previous one still works for 60 seconds, so parallel requests don't trip over each other, and then answers with an access token only (no `refreshToken`: keep the newer one you already have). Presented after that, it's treated as copied: the session ends, and both tokens stop working (**401**).
+- `POST /auth/logout` with `{ "refreshToken": "…" }` → **204**, also for a token that's already ended. The session's access token stops working at once.
+- 🔒 `POST /auth/logout-all` → **204**: every session ends, and every access token for the account is refused from its next request (the account's token version moves on).
+- 🔒 `GET /me/sessions` → `[{ id, device, createdAt, lastUsedAt, current }]`, live sessions only, most recently used first; `current` marks the one making the request. 🔒 `DELETE /me/sessions/:id` → **204** (**404** for someone else's or one already ended).
+
+The web app keeps both tokens in httpOnly cookies; its `proxy.ts` refreshes a minute before the access token runs out.
 
 ---
 
