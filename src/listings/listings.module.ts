@@ -31,6 +31,7 @@ import {
   IsString,
   Length,
   Matches,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -43,6 +44,9 @@ import { isUniqueViolation } from '../common/errors.js';
 import { listingInclude, liveListingWhere, toListing, type ListingDto, type Page } from '../common/mappers.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { listingTextWhere, tokenize } from '../common/text-search.js';
+import { boundingBox, distanceKm, placeOf } from '../common/places.js';
+
+const NEAR_CAP = 500;
 import { ModerationService } from '../moderation/moderation.module.js';
 import { AlertsService } from '../alerts/alerts.module.js';
 
@@ -83,9 +87,29 @@ export class ListingQueryDto extends PageQueryDto {
   @IsString()
   sellerId?: string;
 
+  /** Near me: the searcher's position (round it: a kilometre or so is plenty). Needs both. */
   @IsOptional()
-  @IsIn(['newest', 'price-asc', 'price-desc', 'trust'])
-  sort: 'newest' | 'price-asc' | 'price-desc' | 'trust' = 'newest';
+  @Type(() => Number)
+  @IsLatitude()
+  lat?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsLongitude()
+  lng?: number;
+
+  /** How far from lat/lng, in km (default 25). */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  radiusKm: number = 25;
+
+  /** `distance` needs lat and lng. */
+  @IsOptional()
+  @IsIn(['newest', 'price-asc', 'price-desc', 'trust', 'distance'])
+  sort: 'newest' | 'price-asc' | 'price-desc' | 'trust' | 'distance' = 'newest';
 }
 
 export class CreateListingDto {
@@ -225,11 +249,46 @@ export class ListingsService {
             ? [{ seller: { trustScore: 'desc' } }, { createdAt: 'desc' }]
             : [{ createdAt: 'desc' }];
 
+    if ((q.lat === undefined) !== (q.lng === undefined)) throw new BadRequestException('Send both lat and lng');
+    if (q.lat !== undefined && q.lng !== undefined) return this.near(q, where, orderBy, { lat: q.lat, lng: q.lng });
+    if (q.sort === 'distance') throw new BadRequestException('Sorting by distance needs lat and lng');
+
     const [rows, total] = await this.prisma.$transaction([
       this.prisma.listing.findMany({ where, orderBy, include: listingInclude, ...pageArgs(q) }),
       this.prisma.listing.count({ where }),
     ]);
     return { items: rows.map(toListing), total, page: q.page, limit: q.limit };
+  }
+
+  /**
+   * Within radiusKm of a point. SQLite has no geo index, so a lat/lng box
+   * narrows the candidates and the exact distance is worked out here; the
+   * box also keeps this cheap enough to page in memory (at most NEAR_CAP rows).
+   */
+  private async near(
+    q: ListingQueryDto,
+    where: Prisma.ListingWhereInput,
+    orderBy: Prisma.ListingOrderByWithRelationInput[],
+    at: { lat: number; lng: number },
+  ): Promise<Page<ListingDto>> {
+    const box = boundingBox(at, q.radiusKm);
+    const rows = await this.prisma.listing.findMany({
+      where: { AND: [where, { lat: { gte: box.minLat, lte: box.maxLat } }, { lng: { gte: box.minLng, lte: box.maxLng } }] },
+      orderBy,
+      include: listingInclude,
+      take: NEAR_CAP,
+    });
+    const within = rows
+      .map((row) => ({ row, km: distanceKm(at, { lat: row.lat!, lng: row.lng! }) }))
+      .filter((r) => r.km <= q.radiusKm);
+    if (q.sort === 'distance') within.sort((a, b) => a.km - b.km);
+    const { skip, take } = pageArgs(q);
+    return {
+      items: within.slice(skip, skip + take).map(({ row, km }) => ({ ...toListing(row), distanceKm: Math.round(km * 10) / 10 })),
+      total: within.length,
+      page: q.page,
+      limit: q.limit,
+    };
   }
 
   /** Taken-down listings are visible only to their seller (and moderators). */
@@ -270,9 +329,10 @@ export class ListingsService {
         price: dto.price ?? null,
         currency: dto.currency,
         city: dto.city.trim(),
-        country: dto.country?.trim() ?? '',
-        lat: dto.lat,
-        lng: dto.lng,
+        // A known city fills in coordinates (for "near me") and the country when they weren't sent.
+        country: dto.country?.trim() || placeOf(dto.city)?.country || '',
+        lat: dto.lat ?? placeOf(dto.city)?.lat,
+        lng: dto.lng ?? placeOf(dto.city)?.lng,
         expiresAt: new Date(Date.now() + LISTING_TTL_DAYS * 86_400_000),
         images: { create: (dto.images ?? []).map((url, position) => ({ url, position })) },
       },
@@ -317,6 +377,8 @@ export class ListingsService {
         title: fields.title?.trim(),
         description: fields.description?.trim(),
         city: fields.city?.trim(),
+        // A new city moves the listing on the map too (or off it, for a city we don't know).
+        ...(fields.city !== undefined ? { lat: placeOf(fields.city)?.lat ?? null, lng: placeOf(fields.city)?.lng ?? null } : {}),
         // undefined = not sent (keep the price); null = switch to contact for price.
         ...(dto.price !== undefined ? { price: dto.price } : {}),
         // Relisting a sold or removed item gives it a fresh 30 days.

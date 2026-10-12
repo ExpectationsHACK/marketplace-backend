@@ -648,7 +648,7 @@ describe('alerts', () => {
     await api().patch(`/api/listings/${match.id}`).set(bearer(seller.token)).send({ price: 4_500_000 }).expect(200);
     await api().patch(`/api/listings/${match.id}`).set(bearer(seller.token)).send({ price: 3_600_000 }).expect(200);
     n = await until((x) => x.items.some((i) => i.kind === 'PRICE_DROP'));
-    expect(n.items.filter((i) => i.kind === 'PRICE_DROP')).toHaveLength(1);
+    expect(n.items.filter((i: { kind: string }) => i.kind === 'PRICE_DROP')).toHaveLength(1);
     expect(n.items[0]).toMatchObject({ kind: 'PRICE_DROP', body: 'Now UGX 3,600,000, was UGX 4,500,000.' });
 
     expect((await api().get('/api/me/notifications/unread-count').set(bearer(buyer.token)).expect(200)).body).toEqual({ unread: 2 });
@@ -657,5 +657,31 @@ describe('alerts', () => {
 
     await api().delete(`/api/me/saved-searches/${saved.body.id}`).set(bearer(buyer.token)).expect(204);
     await api().delete(`/api/me/saved-searches/${saved.body.id}`).set(bearer(buyer.token)).expect(404);
+  });
+});
+
+describe('near me', () => {
+  it('finds listings within a radius, nearest first, and places new ones by city', async () => {
+    const near = (await api().get('/api/listings').query({ lat: 6.52, lng: 3.38, radiusKm: 25, sort: 'distance', limit: 50 }).expect(200)).body;
+    expect(near.total).toBeGreaterThan(0);
+    expect(near.items.every((l: { location: { city: string } }) => l.location.city === 'Lagos')).toBe(true);
+    const km = near.items.map((l: { distanceKm: number }) => l.distanceKm);
+    expect(km).toEqual([...km].sort((a: number, b: number) => a - b));
+    expect(km.every((d: number) => d <= 25)).toBe(true);
+
+    await api().get('/api/listings').query({ sort: 'distance' }).expect(400);
+    await api().get('/api/listings').query({ lat: 6.52 }).expect(400);
+
+    const seller = await signIn('+256 790 000 060', 'Near Seller');
+    const posted = (
+      await api()
+        .post('/api/listings')
+        .set(bearer(seller.token))
+        .send({ category: 'FOR_SALE', title: 'Bicycle, 21 gears', description: 'Serviced last month, new tyres.', currency: 'UGX', city: 'kampala' })
+        .expect(201)
+    ).body;
+    expect(posted.location).toMatchObject({ country: 'Uganda', lat: 0.3476, lng: 32.5825 });
+    const kampala = (await api().get('/api/listings').query({ lat: 0.35, lng: 32.58, radiusKm: 10 }).expect(200)).body;
+    expect(kampala.items.map((l: { id: string }) => l.id)).toContain(posted.id);
   });
 });

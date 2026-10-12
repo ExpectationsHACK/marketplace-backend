@@ -113,6 +113,7 @@ interface Listing {
   status: ListingStatus; // EXPIRED is computed from expiresAt
   createdAt: string;
   expiresAt?: string; // 30 days after posting or renewing
+  distanceKm?: number; // only on "near me" results (GET /listings with lat/lng)
   featured?: boolean;
   seller: SellerSummary; // embedded so cards don't need a second request
 }
@@ -350,10 +351,12 @@ Classified ads. Public feeds only include **live** listings: those that are `ACT
 | `verifiedOnly` | boolean | Only ID-verified sellers. |
 | `featured` | boolean | |
 | `sellerId` | string | |
-| `sort` | `newest` (default), `price-asc`, `price-desc`, `trust` | `trust` sorts by the seller's trust score. In the price sorts, listings without a price come last. |
+| `lat`, `lng` | number | **Near me**: the searcher's position. Send both or neither (400 otherwise). Round them: two decimals (about a kilometre) is plenty. |
+| `radiusKm` | int | With `lat`/`lng`: how far to look, 1–500 km (default 25). |
+| `sort` | `newest` (default), `price-asc`, `price-desc`, `trust`, `distance` | `trust` sorts by the seller's trust score. In the price sorts, listings without a price come last. `distance` needs `lat` and `lng` (400 otherwise). |
 | `page`, `limit` | int | See [Conventions](#conventions). |
 
-**200** `Page<Listing>`
+**200** `Page<Listing>`. With `lat`/`lng`, only listings with coordinates within `radiusKm` are returned, each with `distanceKm` (rounded to 0.1). At most 500 candidates are considered per search.
 
 ```json
 {
@@ -407,8 +410,8 @@ Classified ads. Public feeds only include **live** listings: those that are `ACT
 | `price` | optional integer ≥ 0. Omit it or send `null` for "contact for price". |
 | `currency` | required: `NGN`, `GHS`, `KES` or `UGX` |
 | `city` | required, 2–60 characters |
-| `country` | optional, at most 60 characters. Left empty when omitted. |
-| `lat`, `lng` | optional coordinates |
+| `country` | optional, at most 60 characters. When omitted, filled in for a known city (Lagos, Accra, Nairobi, Kampala …), otherwise empty. |
+| `lat`, `lng` | optional coordinates. When omitted, a known city's centre is used, so the listing shows up in "near me". Changing `city` later (PATCH) moves it to that city's centre, or off the map for a city we don't know. |
 | `images` | optional, up to 8 URLs returned by [`POST /uploads`](#post-uploads), in display order |
 
 **201** `Listing`, with `expiresAt` set.

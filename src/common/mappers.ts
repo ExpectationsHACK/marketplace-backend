@@ -76,6 +76,8 @@ export interface ListingDto {
   status: ListingRow['status'];
   createdAt: string;
   expiresAt?: string;
+  /** Only on "near me" results: kilometres from the searcher. */
+  distanceKm?: number;
   featured: boolean;
   seller: SellerSummary;
 }
