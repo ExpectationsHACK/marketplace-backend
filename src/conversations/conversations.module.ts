@@ -34,6 +34,7 @@ import {
 } from '../common/mappers.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { TrustService } from '../trust/trust.module.js';
+import { RealtimeService } from '../realtime/realtime.module.js';
 
 export class OpenConversationDto {
   /** The other person (usually the seller). */
@@ -123,7 +124,15 @@ export class ConversationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly trust: TrustService,
+    private readonly realtime: RealtimeService,
   ) {}
+
+  /** Both people (the sender's other tabs and devices too) hear that this chat changed. */
+  private async announce(conversationId: string) {
+    const people = await this.prisma.conversationParticipant.findMany({ where: { conversationId }, select: { userId: true } });
+    this.realtime.notify(people.map((p) => p.userId), { type: 'chat', conversationId });
+    return people.map((p) => p.userId);
+  }
 
   private summaryInclude() {
     return {
@@ -261,8 +270,8 @@ export class ConversationsService {
       }),
     ]);
     // A reply moves the sender's reply speed; a new prompt moves the other person's.
-    const people = await this.prisma.conversationParticipant.findMany({ where: { conversationId: id }, select: { userId: true } });
-    void this.trust.refresh(...people.map((p) => p.userId));
+    const people = await this.announce(id);
+    void this.trust.refresh(...people);
     return toMessage(message);
   }
 
@@ -303,6 +312,7 @@ export class ConversationsService {
         data: { lastReadAt: now },
       }),
     ]);
+    await this.announce(id);
     return toMessage(message);
   }
 
@@ -345,6 +355,7 @@ export class ConversationsService {
           ]),
     ]);
     if (dto.status !== 'WITHDRAWN') void this.trust.refresh(user.id, offer.senderId);
+    await this.announce(id);
     return toMessage(updated);
   }
 

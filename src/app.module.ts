@@ -19,6 +19,7 @@ import { TrustModule } from './trust/trust.module.js';
 import { ModerationModule } from './moderation/moderation.module.js';
 import { AlertsModule } from './alerts/alerts.module.js';
 import { ShopStatsModule } from './storefronts/stats.module.js';
+import { RealtimeModule } from './realtime/realtime.module.js';
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { ShopStatsModule } from './storefronts/stats.module.js';
     ModerationModule,
     AlertsModule,
     ShopStatsModule,
+    RealtimeModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

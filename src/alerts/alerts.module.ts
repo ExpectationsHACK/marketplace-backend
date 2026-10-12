@@ -25,6 +25,7 @@ import { listingTextWhere, tokenize } from '../common/text-search.js';
 import { Category, type NotificationKind } from '../generated/prisma/enums.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { RealtimeService } from '../realtime/realtime.module.js';
 
 const MAX_SAVED_SEARCHES = 20;
 
@@ -101,10 +102,16 @@ export function savedSearchLabel(s: { q: string; category?: Category | null; cit
 export class AlertsService {
   private readonly logger = new Logger('Alerts');
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtime: RealtimeService,
+  ) {}
 
-  private notify(data: { userId: string; kind: NotificationKind; title: string; body: string; href: string }[]) {
-    return data.length ? this.prisma.notification.createMany({ data }) : Promise.resolve({ count: 0 });
+  private async notify(data: { userId: string; kind: NotificationKind; title: string; body: string; href: string }[]) {
+    if (!data.length) return { count: 0 };
+    const result = await this.prisma.notification.createMany({ data });
+    this.realtime.notify(data.map((n) => n.userId), { type: 'notification' });
+    return result;
   }
 
   private searchWhere(s: { q: string; category: Category | null; city: string | null }): Prisma.ListingWhereInput[] {

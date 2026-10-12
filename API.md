@@ -6,7 +6,7 @@ Every endpoint the Sokoni frontend needs, with its request and response. The exa
 - **Interactive docs:** `http://localhost:4000/api/docs` (Swagger UI); the OpenAPI JSON is at `/api/docs-json`. On by default in development, off in production unless `SWAGGER_ENABLED=true`.
 - **Uploaded photos** are served outside the prefix: `http://localhost:4000/uploads/<file>`. ID documents are never served there; see [Verification](#verification).
 
-There are 81 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
+There are 82 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
 
 ---
 
@@ -255,6 +255,7 @@ interface Page<T> {
 | DELETE | [`/me/saved-searches/:id`](#delete-mesaved-searchesid) | 🔒 | Stop a saved search |
 | GET | [`/me/notifications`](#get-menotifications) | 🔒 | My notifications |
 | GET | [`/me/notifications/unread-count`](#get-menotificationsunread-count) | 🔒 | Unread count, for a badge |
+| GET | [`/me/events`](#get-meevents) | 🔒 | Live updates (server-sent events) |
 | POST | [`/me/notifications/read`](#post-menotificationsread) | 🔒 | Mark notifications read |
 | GET | [`/conversations`](#get-conversations) | 🔒 | My chats |
 | POST | [`/conversations`](#post-conversations) | 🔒 | Open or reuse a chat about an item |
@@ -1002,7 +1003,19 @@ Call this when a listing or shop page opens.
 
 ### GET /me/notifications/unread-count
 
-**200** `{ "unread": 1 }`. Cheap enough to poll for a badge.
+**200** `{ "unread": 1 }`. Cheap enough to poll for a badge, though [`GET /me/events`](#get-meevents) says when it changes.
+
+### GET /me/events
+
+🔒 A [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) stream for the signed-in user. It carries ids only; refetch what changed through the usual endpoints:
+
+| Event | `data` | When |
+| --- | --- | --- |
+| `chat` | `{ "type": "chat", "conversationId": "c2" }` | A message, offer or offer answer in one of your chats (yours included, so your other tabs keep up) |
+| `notification` | `{ "type": "notification" }` | An alert landed in your notifications |
+| `ping` | `{ "type": "ping" }` | Every 25 seconds, so proxies keep the connection open |
+
+Events sent while you're disconnected aren't replayed: after reconnecting, refetch the chat list and badge once. The bus is in-process, so with more than one API instance it needs a shared one (Postgres `LISTEN/NOTIFY` or Redis); only `RealtimeService` changes.
 
 ### POST /me/notifications/read
 
@@ -1342,7 +1355,8 @@ A few more details:
 | `GET /search` | `app/search/page.tsx` |
 | `GET /me/dashboard`, `GET /me/listings` | The seller hub, and the sidebar's "My ads" |
 | `PUT` and `DELETE /me/saved/:id`, `PUT` and `DELETE /me/following/:id`, `POST /me/recent` | `lib/session.tsx` (save, follow, recently viewed) |
-| `/conversations` and its children | `lib/chat-store.ts`, behind the chat bar, chat panel and Messages inbox. There's no push channel yet, so what's on screen polls while the tab is visible: the list every 20s, an open thread every 8s. |
+| `/conversations` and its children | `lib/chat-store.ts`, behind the chat bar, chat panel and Messages inbox. Refetched when `GET /me/events` says a chat changed; while that's down, what's on screen polls while the tab is visible: the list every 20s, an open thread every 8s. |
+| `GET /me/events` | `lib/live.ts`, one connection per signed-in tab (`components/shell/live-updates.tsx`) |
 | `/admin/*` | The moderation console, `app/admin/*` |
 | `/me/verification/*` | `app/verify/verify-wizard.tsx`, `lib/image.ts` (`uploadVerificationFile`) |
 

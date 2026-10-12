@@ -791,3 +791,30 @@ describe('shop stats and bulk import', () => {
     await api().post(`/api/storefronts/${shop.id}/products/bulk`).set(bearer(other.token)).send({ products: [row(9)] }).expect(403);
   });
 });
+
+describe('live updates', () => {
+  it('streams a chat event to the other person when a message is sent', async () => {
+    const buyer = await signIn('+256 790 000 080', 'Live Buyer');
+    const tunde = await signIn('+234 810 552 6671');
+    const chat = (await api().post('/api/conversations').set(bearer(buyer.token)).send({ withUserId: 'u4', listingId: 'l12' }).expect(200)).body;
+
+    await api().get('/api/me/events').expect(401);
+    const server = app.getHttpServer();
+    if (!server.listening) await new Promise<void>((resolve) => server.listen(0, resolve));
+    const { port } = server.address() as { port: number };
+    const abort = new AbortController();
+    const res = await fetch(`http://127.0.0.1:${port}/api/me/events`, { headers: bearer(tunde.token), signal: abort.signal });
+    expect(res.headers.get('content-type')).toMatch(/text\/event-stream/);
+
+    const reader = res.body!.getReader();
+    const received = (async () => {
+      let text = '';
+      while (!text.includes('event: chat')) text += new TextDecoder().decode((await reader.read()).value);
+      return text;
+    })();
+    await api().post(`/api/conversations/${chat.id}/messages`).set(bearer(buyer.token)).send({ body: 'Are you there?' }).expect(201);
+    const text = await received;
+    expect(text).toContain(`"conversationId":"${chat.id}"`);
+    abort.abort();
+  });
+});

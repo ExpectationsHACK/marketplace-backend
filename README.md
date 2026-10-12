@@ -103,7 +103,7 @@ Each feature is a single `*.module.ts` holding its DTOs, service, controller and
 | Rate limits | In memory, per process | A shared store (Redis) once there's more than one API process. |
 | Custom domains | Saved as `PENDING` | Check DNS and issue SSL certificates, then set `VERIFIED`. |
 | Plans | `plan` is stored and shown | Billing. No prices or limits have been decided, so none are enforced. |
-| Live chat | The web app polls for new messages while a chat is on screen | Push them over WebSockets or server-sent events. |
+| Live updates | Server-sent events (`GET /me/events`) from an in-process bus | A shared bus (Postgres `LISTEN/NOTIFY` or Redis pub/sub) once there's more than one API process. |
 
 ### Moving to Postgres
 

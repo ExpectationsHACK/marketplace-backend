@@ -37,13 +37,17 @@ Sokoni is two applications. The web app has its own `SYSTEM.md`, written from th
 | --- | --- |
 | `auth` | Phone sign-in: one-time codes (`OtpService`, HMAC-hashed, capped per number) and JWT issue |
 | `listings` | Classifieds: browse/filter/sort, post, edit, mark sold, renew, report, moderator takedown |
-| `storefronts` | WhatsApp shops and their products (owner-only writes) |
+| `storefronts` | WhatsApp shops and their products (owner-only writes, bulk import), confirming a new WhatsApp number, and shop stats (`stats.module.ts`: daily views and WhatsApp taps) |
 | `users` | Public profiles, a person's listings, shop and reviews |
 | `search` | Search with a top result, categories with live counts and cities |
 | `me` | The signed-in person: profile, shop, listings, dashboard, library (saved, following, recently viewed) |
-| `conversations` | In-app chat about an item: open-or-reuse, messages, read state |
+| `conversations` | In-app chat about an item: open-or-reuse, messages, offers, read state, scam warnings, blocking |
 | `verification` | Phone confirmation, private ID and selfie upload, submission, moderator review and file access |
 | `uploads` | `FileStore` (public photos vs private documents, byte sniffing), `POST /uploads`, `GET /health` |
+| `trust` | Computes trust scores from verification, age, reviews, reply speed and takedowns (global) |
+| `moderation` | The report queue, takedowns and restores, and the audit log (global) |
+| `alerts` | Saved searches and notifications: new matches and price drops (global) |
+| `realtime` | `RealtimeService` and `GET /me/events`: server-sent events telling a user a chat or their notifications changed (global, in-process) |
 
 **Data model, in brief:**
 
