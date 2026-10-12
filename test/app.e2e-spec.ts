@@ -581,3 +581,32 @@ describe('chat safety', () => {
     await api().post(`/api/conversations/${chat.id}/messages`).set(bearer(buyer.token)).send({ body: 'Sorry, back again' }).expect(201);
   });
 });
+
+describe('shop WhatsApp number', () => {
+  it('moves only after the new number confirms a code', async () => {
+    const seller = await signIn('+256 790 000 040', 'WhatsApp Seller');
+    const shop = (
+      await api()
+        .post('/api/storefronts')
+        .set(bearer(seller.token))
+        .send({ name: 'WhatsApp Test Shop', whatsappNumber: '+256 790 000 040', category: 'Electronics', city: 'Kampala, Uganda' })
+        .expect(201)
+    ).body;
+    const path = `/api/storefronts/${shop.id}`;
+
+    // A plain edit can't redirect orders to an unproven number.
+    const refused = await api().patch(path).set(bearer(seller.token)).send({ whatsappNumber: '+256 790 000 041' }).expect(400);
+    expect(refused.body.code).toBe('WHATSAPP_NEEDS_CONFIRMATION');
+
+    const sent = await api().post(`${path}/whatsapp/request`).set(bearer(seller.token)).send({ whatsappNumber: '+256 790 000 041' }).expect(200);
+    expect(sent.body).toMatchObject({ sent: true, whatsappNumber: '+256790000041' });
+    await api().post(`${path}/whatsapp/confirm`).set(bearer(seller.token)).send({ whatsappNumber: '+256 790 000 041', code: sent.body.devCode === '111111' ? '222222' : '111111' }).expect(400);
+    const moved = await api().post(`${path}/whatsapp/confirm`).set(bearer(seller.token)).send({ whatsappNumber: '+256 790 000 041', code: sent.body.devCode }).expect(200);
+    expect(moved.body.whatsappNumber).toBe('+256790000041');
+
+    // Back to the owner's own sign-in number needs no code; nor does saving the same number.
+    await api().patch(path).set(bearer(seller.token)).send({ whatsappNumber: '+256 790 000 040' }).expect(200);
+    const again = await api().post(`${path}/whatsapp/request`).set(bearer(seller.token)).send({ whatsappNumber: '+256 790 000 040' }).expect(400);
+    expect(again.body.code).toBe('NO_CONFIRMATION_NEEDED');
+  });
+});

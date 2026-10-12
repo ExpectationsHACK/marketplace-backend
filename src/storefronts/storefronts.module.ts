@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   ConflictException,
   Controller,
@@ -46,6 +47,7 @@ import {
 } from '../common/mappers.js';
 import { normalizePhone } from '../common/phone.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { OtpService } from '../auth/otp.service.js';
 import { tokenize } from '../listings/listings.module.js';
 
 const PHONE = /^\+?[\d\s()-]{9,20}$/;
@@ -93,6 +95,19 @@ export class CreateStorefrontDto {
   @IsString()
   @Length(2, 80)
   city: string;
+}
+
+export class WhatsAppChangeDto {
+  /** The new number, with country code. */
+  @Matches(PHONE, { message: 'Enter the full WhatsApp number with country code' })
+  whatsappNumber: string;
+}
+
+export class ConfirmWhatsAppDto extends WhatsAppChangeDto {
+  @IsString()
+  @Length(6, 6)
+  @Matches(/^\d{6}$/)
+  code: string;
 }
 
 export class UpdateStorefrontDto {
@@ -219,7 +234,10 @@ export function slugify(value: string): string {
 
 @Injectable()
 export class StorefrontsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly otp: OtpService,
+  ) {}
 
   async list(q: StorefrontQueryDto): Promise<Page<StorefrontDto>> {
     const where: Prisma.StorefrontWhereInput = {
@@ -306,9 +324,47 @@ export class StorefrontsService {
     return shop;
   }
 
+  /**
+   * Buyers pay through the shop's WhatsApp number, so moving it is the one
+   * change a thief would want. A new number must prove itself with a code,
+   * unless it's the owner's own sign-in number, which already did.
+   */
+  private async needsConfirmation(user: AuthUser, shopId: string, number: string): Promise<boolean> {
+    const [shop, owner] = await Promise.all([
+      this.prisma.storefront.findUniqueOrThrow({ where: { id: shopId }, select: { whatsappNumber: true } }),
+      this.prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { phone: true } }),
+    ]);
+    return number !== shop.whatsappNumber && number !== owner.phone;
+  }
+
+  /** Texts a code to the new number. */
+  async requestWhatsAppChange(user: AuthUser, id: string, dto: WhatsAppChangeDto) {
+    await this.ownedShop(user, id);
+    const number = normalizePhone(dto.whatsappNumber);
+    if (!(await this.needsConfirmation(user, id, number))) {
+      throw new BadRequestException({ code: 'NO_CONFIRMATION_NEEDED', message: 'This number is already confirmed: save it directly.' });
+    }
+    const sent = await this.otp.issue(number, 'CONFIRM_WHATSAPP');
+    return { sent: true, whatsappNumber: number, ...sent };
+  }
+
+  async confirmWhatsAppChange(user: AuthUser, id: string, dto: ConfirmWhatsAppDto): Promise<StorefrontDto> {
+    await this.ownedShop(user, id);
+    const number = normalizePhone(dto.whatsappNumber);
+    await this.otp.consume(number, 'CONFIRM_WHATSAPP', dto.code);
+    const row = await this.prisma.storefront.update({ where: { id }, data: { whatsappNumber: number }, include: storefrontInclude });
+    return toStorefront(row);
+  }
+
   async update(user: AuthUser, id: string, dto: UpdateStorefrontDto): Promise<StorefrontDto> {
     await this.ownedShop(user, id);
     const { customDomain, whatsappNumber, ...rest } = dto;
+    if (whatsappNumber && (await this.needsConfirmation(user, id, normalizePhone(whatsappNumber)))) {
+      throw new BadRequestException({
+        code: 'WHATSAPP_NEEDS_CONFIRMATION',
+        message: 'Confirm the new WhatsApp number with a code first (POST /storefronts/:id/whatsapp/request).',
+      });
+    }
     const domainPatch =
       customDomain === undefined
         ? {}
@@ -423,6 +479,24 @@ export class StorefrontsController {
   @ApiBearerAuth()
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateStorefrontDto) {
     return this.shops.update(user, id, dto);
+  }
+
+  /** Step 1 of moving the shop's WhatsApp number: text a code to the new one. */
+  @Post(':id/whatsapp/request')
+  @HttpCode(200)
+  @RequireAuth()
+  @ApiBearerAuth()
+  requestWhatsApp(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: WhatsAppChangeDto) {
+    return this.shops.requestWhatsAppChange(user, id, dto);
+  }
+
+  /** Step 2: the code proves the new number; orders go to it from now on. */
+  @Post(':id/whatsapp/confirm')
+  @HttpCode(200)
+  @RequireAuth()
+  @ApiBearerAuth()
+  confirmWhatsApp(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ConfirmWhatsAppDto) {
+    return this.shops.confirmWhatsAppChange(user, id, dto);
   }
 
   @Post(':id/products')

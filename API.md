@@ -6,7 +6,7 @@ Every endpoint the Sokoni frontend needs, with its request and response. The exa
 - **Interactive docs:** `http://localhost:4000/api/docs` (Swagger UI); the OpenAPI JSON is at `/api/docs-json`. On by default in development, off in production unless `SWAGGER_ENABLED=true`.
 - **Uploaded photos** are served outside the prefix: `http://localhost:4000/uploads/<file>`. ID documents are never served there; see [Verification](#verification).
 
-There are 68 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
+There are 70 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
 
 ---
 
@@ -215,6 +215,8 @@ interface Page<T> {
 | GET | [`/storefronts/:slug`](#get-storefrontsslug) | | One shop |
 | GET | [`/storefronts/:slug/products`](#get-storefrontsslugproducts) | | A shop's products |
 | PATCH | [`/storefronts/:id`](#patch-storefrontsid) | 🔒 | Edit a shop, including its custom domain |
+| POST | [`/storefronts/:id/whatsapp/request`](#post-storefrontsidwhatsapprequest) | 🔒 | Text a code to a new WhatsApp number |
+| POST | [`/storefronts/:id/whatsapp/confirm`](#post-storefrontsidwhatsappconfirm) | 🔒 | Confirm it and switch the shop to it |
 | POST | [`/storefronts/:id/products`](#post-storefrontsidproducts) | 🔒 | Add a product |
 | GET | [`/products/:id`](#get-productsid) | | One product |
 | PATCH | [`/products/:id`](#patch-productsid) | 🔒 | Edit a product or toggle stock |
@@ -554,9 +556,20 @@ Any subset of the create fields, plus:
 | Field | Rule |
 | --- | --- |
 | `logoUrl`, `coverUrl` | Paths from [`POST /uploads`](#post-uploads) |
+| `whatsappNumber` | Only the current number or your own sign-in number. Anything else is a **400** with `code: "WHATSAPP_NEEDS_CONFIRMATION"`: use the [confirmation flow](#post-storefrontsidwhatsapprequest). |
 | `customDomain` | A hostname like `kwamesneaks.com`. It is saved with `domainStatus: "PENDING"`; DNS and SSL checking isn't built yet, so it never becomes `VERIFIED` on its own. Send `""` or `null` to remove it (status `NONE`). **409** if another shop has reserved it. |
 
 **200** `Storefront`.
+
+### POST /storefronts/:id/whatsapp/request
+
+🔒 The owner. Buyers pay through the shop's WhatsApp number, so a new one must prove itself before orders go there. `{ "whatsappNumber": "+234 803 555 0199" }` texts it a code (same rules as [sign-in codes](#auth)).
+
+**200** `{ "sent": true, "whatsappNumber": "+2348035550199", "expiresInSeconds": 300, "devCode": "…" }`. **400** with `code: "NO_CONFIRMATION_NEEDED"` if it's the current number or the owner's own sign-in number (already proven); save it with `PATCH` instead.
+
+### POST /storefronts/:id/whatsapp/confirm
+
+🔒 `{ "whatsappNumber": "+234 803 555 0199", "code": "123456" }`. **200** `Storefront` with the new number. **400** for a wrong or expired code.
 
 ### POST /storefronts/:id/products
 

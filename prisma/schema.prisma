@@ -67,6 +67,8 @@ enum RecentKind {
 enum OtpPurpose {
   LOGIN
   VERIFY_PHONE
+  /// Proving you hold a new shop WhatsApp number before buyers' orders go to it.
+  CONFIRM_WHATSAPP
 }
 
 model User {

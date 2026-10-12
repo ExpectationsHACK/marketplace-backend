@@ -78,6 +78,7 @@ Listing expiry is computed from `expiresAt`, and moderator takedowns are recorde
 | A chat that borrows a trusted seller's listing | The listing must belong to one of the two people |
 | A seller undoing a moderator's takedown | `takenDownAt` locks the listing against the seller until a moderator restores it |
 | Staff (or a stolen staff account) changing a shop's WhatsApp number | Shops and products are owner-only, staff included |
+| Hijacking a shop's orders by switching its WhatsApp number | A new number must confirm a one-time code first (own sign-in number excepted) |
 | Fake reviews from strangers | A review needs a prior chat where both people wrote, and one per person |
 | Self-awarded trust | Trust score, verification, response time, followers, featured and plan aren't writable by their owner |
 | Mass assignment, odd input | Whitelisting validation pipe; unknown fields are a 400 |
@@ -87,7 +88,6 @@ Listing expiry is computed from `expiresAt`, and moderator takedowns are recorde
 **Known gaps** (see `README.md`, "Not built yet"):
 
 - No token revocation.
-- A shop's WhatsApp number can change without confirming the new number.
 - Domain reservations aren't verified, so a domain can be squatted.
 - Rate limits are in memory, per process.
 - Photos uploaded straight to the API keep their metadata (the web app strips it before upload).
