@@ -1334,7 +1334,9 @@ The numbers above are an example, not real prices: `unitCost` is whatever `SMS_U
 
 ### POST /uploads
 
-🔒 `multipart/form-data` with a single field named `file`: a public photo (JPEG, PNG or WebP), up to 5 MB. PDFs and other types get a **415**: nothing but photos is ever public, so Sokoni's domain can't be used to host a fake "payment form". ID documents go to [verification](#verification) instead.
+🔒 `multipart/form-data` with a single field named `file`: a public photo (JPEG, PNG or WebP), up to 5 MB and 40 megapixels. PDFs, other types, and files that don't decode as a real image get a **415**: nothing but photos is ever public, so Sokoni's domain can't be used to host a fake "payment form". ID documents go to [verification](#verification) instead.
+
+The photo is re-encoded, never stored as sent: turned upright, stripped of all metadata (including the GPS position phones embed), and saved as WebP at up to 1600px on its longest side, with a 480px thumbnail beside it.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" -F "file=@photo.jpg" http://localhost:4000/api/uploads
@@ -1343,8 +1345,15 @@ curl -H "Authorization: Bearer $TOKEN" -F "file=@photo.jpg" http://localhost:400
 **201**
 
 ```json
-{ "path": "/uploads/9b1d6c2e-4f1a-4c8e-9d7b-2a6e5f3c1b0d.jpg", "mimeType": "image/jpeg", "size": 184233 }
+{
+  "path": "/uploads/9b1d6c2e-4f1a-4c8e-9d7b-2a6e5f3c1b0d.webp",
+  "thumbnailPath": "/uploads/9b1d6c2e-4f1a-4c8e-9d7b-2a6e5f3c1b0d-480.webp",
+  "mimeType": "image/webp",
+  "size": 84233
+}
 ```
+
+`GET /uploads/<name>` (outside `/api`) serves both, from disk or the bucket (`STORAGE_DRIVER`), with `Cache-Control: immutable`, `nosniff` and a sandboxing CSP. Store only `path`; the thumbnail's name is always `<id>-480.webp`. Photos uploaded before resizing existed keep their original names and have no thumbnail.
 
 Put the `path` into a listing's or product's `images`, a shop's `logoUrl` or `coverUrl`, or `avatarUrl`. Those fields accept only such paths: no third-party URLs, which could carry tracking pixels.
 

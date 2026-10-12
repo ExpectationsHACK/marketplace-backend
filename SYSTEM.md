@@ -7,7 +7,7 @@ Sokoni is two applications. The web app has its own `SYSTEM.md`, written from th
 | Web app | `Monorepo frontend` (Next.js 16) | Node, port 3000 | Renders every page on the server, proxies the browser's API calls, holds the session cookie |
 | API | `Monorepo Backend` (this repo, NestJS 12) | Node, port 4000 | All data, rules and files. The only thing that touches the database |
 | Database | SQLite file today (`DATABASE_URL`), Postgres later | — | Users, shops, listings, chats, reviews, verification, codes |
-| Files | `UPLOAD_DIR` (public photos), `PRIVATE_UPLOAD_DIR` (ID documents) | Local disk today | Uploaded images and documents |
+| Files | `UPLOAD_DIR` / `PRIVATE_UPLOAD_DIR`, or an S3-compatible bucket (`public/`, `private/`) | `STORAGE_DRIVER` | Uploaded images (re-encoded, with thumbnails) and documents |
 
 ```
  Browser ──HTTPS──▶ Web app (Next.js) ──HTTP, private network──▶ API (NestJS) ──▶ Database
@@ -110,6 +110,7 @@ Listing expiry is computed from `expiresAt`, and moderator takedowns are recorde
 | `PUBLIC_BASE_URL` | `http://localhost:$PORT` | |
 | `UPLOAD_DIR` | `./uploads` | Public photos |
 | `PRIVATE_UPLOAD_DIR` | `./private-uploads` | ID documents; must not be inside `UPLOAD_DIR` |
+| `STORAGE_DRIVER` | `disk` | `s3` uses `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, and optionally `S3_PRIVATE_BUCKET` |
 | `OTP_DEV_ECHO` | `false` | Returns codes in responses. Refused when `NODE_ENV=production` |
 | `TRUST_PROXY` | `loopback` | Which hops may set `X-Forwarded-For` |
 | `SWAGGER_ENABLED` | on, off in production | `/api/docs` |
@@ -122,7 +123,7 @@ Before real users, all of these are required:
 2. **Put the web app behind a proxy or load balancer that appends `X-Forwarded-For`,** and terminate HTTPS there. Otherwise every visitor shares the web server's rate limit, or can forge their own address.
 3. **Secrets:** a long random `JWT_SECRET`, `OTP_DEV_ECHO=false`, `NODE_ENV=production`.
 4. **Postgres** instead of SQLite, with backups. See the README for the switch.
-5. **Object storage** for both upload folders; documents in a private bucket.
+5. **Object storage:** `STORAGE_DRIVER=s3` with a private bucket (or a separate `S3_PRIVATE_BUCKET` for documents).
 6. **An SMS provider:** `SMS_PROVIDER=africastalking` or `twilio` with its keys (the server won't start in production on `log`). Set `SMS_UNIT_COST`, a `SMS_DAILY_ALERT_AT` you'd want to hear about, and a `SMS_DAILY_CAP` well above a normal day, since toll fraud targets one-time-code endpoints.
 7. **A shared rate-limit store,** such as Redis, once there's more than one API process.
 

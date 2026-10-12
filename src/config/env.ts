@@ -21,6 +21,17 @@ export interface Env {
   SWAGGER_ENABLED: boolean;
   /** Express "trust proxy" setting: which hops may set X-Forwarded-For (the rate limiter keys on the client IP). */
   TRUST_PROXY: boolean | number | string;
+  /** Where uploads live: `disk` (UPLOAD_DIR / PRIVATE_UPLOAD_DIR) or an S3-compatible bucket. */
+  STORAGE_DRIVER: 'disk' | 's3';
+  S3_BUCKET: string;
+  /** Optional separate bucket for ID documents; defaults to S3_BUCKET (under private/). */
+  S3_PRIVATE_BUCKET: string;
+  S3_REGION: string;
+  /** For R2, Supabase Storage, MinIO…; empty for AWS. */
+  S3_ENDPOINT: string;
+  S3_ACCESS_KEY_ID: string;
+  S3_SECRET_ACCESS_KEY: string;
+  S3_FORCE_PATH_STYLE: boolean;
   /** Who delivers texts. `log` (development) only writes them to the server log. */
   SMS_PROVIDER: 'log' | 'africastalking' | 'twilio';
   AT_USERNAME: string;
@@ -83,6 +94,14 @@ export function validateEnv(raw: Record<string, unknown>): Env {
   const webhook = str('SMS_ALERT_WEBHOOK_URL', '');
   if (webhook && !webhook.startsWith('https://')) errors.push('SMS_ALERT_WEBHOOK_URL must be an https:// URL');
 
+  const storage = str('STORAGE_DRIVER', 'disk') as Env['STORAGE_DRIVER'];
+  if (!['disk', 's3'].includes(storage)) errors.push('STORAGE_DRIVER must be disk or s3');
+  const s3 = (key: string) => {
+    if (storage !== 's3') return '';
+    if (!(typeof raw[key] === 'string' && (raw[key] as string).length > 0)) errors.push(`${key} is required when STORAGE_DRIVER=s3`);
+    return typeof raw[key] === 'string' ? (raw[key] as string) : '';
+  };
+
   const env: Env = {
     NODE_ENV: nodeEnv,
     PORT: port,
@@ -97,6 +116,14 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     PRIVATE_UPLOAD_DIR: str('PRIVATE_UPLOAD_DIR', './private-uploads'),
     SWAGGER_ENABLED: str('SWAGGER_ENABLED', nodeEnv === 'production' ? 'false' : 'true') === 'true',
     TRUST_PROXY: parseTrustProxy(str('TRUST_PROXY', 'loopback')),
+    STORAGE_DRIVER: storage,
+    S3_BUCKET: s3('S3_BUCKET'),
+    S3_PRIVATE_BUCKET: str('S3_PRIVATE_BUCKET', ''),
+    S3_REGION: str('S3_REGION', 'auto'),
+    S3_ENDPOINT: str('S3_ENDPOINT', ''),
+    S3_ACCESS_KEY_ID: s3('S3_ACCESS_KEY_ID'),
+    S3_SECRET_ACCESS_KEY: s3('S3_SECRET_ACCESS_KEY'),
+    S3_FORCE_PATH_STYLE: str('S3_FORCE_PATH_STYLE', 'false') === 'true',
     SMS_PROVIDER: smsProvider,
     AT_USERNAME: smsProvider === 'africastalking' ? need('AT_USERNAME') : '',
     AT_API_KEY: smsProvider === 'africastalking' ? need('AT_API_KEY') : '',

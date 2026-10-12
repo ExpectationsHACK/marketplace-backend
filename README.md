@@ -98,7 +98,7 @@ Each feature is a single `*.module.ts` holding its DTOs, service, controller and
 | --- | --- | --- |
 | SMS | Africa's Talking or Twilio (`src/sms/senders.ts`), with a daily count, an admin alert and an optional hard cap | Send a test text from staging first: the request shapes follow each provider's public API but haven't been run against a live account here. WhatsApp delivery would be another `SmsSender`. |
 | Database | SQLite file | Use Postgres. See below. |
-| File storage | Local disk (`UPLOAD_DIR`) | Use object storage such as S3 or Supabase Storage. Only the upload handler in `src/uploads/uploads.module.ts` changes, because records store URLs. |
+| File storage | Disk by default; `STORAGE_DRIVER=s3` for any S3-compatible bucket. Photos re-encoded with sharp (upright, metadata stripped, 1600px WebP plus a 480px thumbnail) | Set `STORAGE_DRIVER=s3` and the `S3_*` settings, with a private bucket. Copy existing files from `UPLOAD_DIR` to `public/` and `PRIVATE_UPLOAD_DIR` to `private/` in the bucket. A CDN in front of `/uploads` is optional; names never change. |
 | Sessions | 15-minute access tokens, rotating refresh tokens with reuse detection, per-device sign-out and sign-out-everywhere | Nothing required. Optionally, prune ended `Session` rows on a schedule. |
 | Rate limits | In memory, per process | A shared store (Redis) once there's more than one API process. |
 | Custom domains | Saved as `PENDING` | Check DNS and issue SSL certificates, then set `VERIFIED`. |

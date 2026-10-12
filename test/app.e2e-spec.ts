@@ -30,7 +30,8 @@ async function signIn(phone: string, name?: string): Promise<Session> {
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 /** A well-formed photo path, as POST /uploads returns (the file needn't exist to be referenced). */
 const PHOTO = '/uploads/0b7d6a3e-1c2f-4a5b-9c8d-7e6f5a4b3c2d.jpg';
-const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a5d00000000049454e44ae426082', 'hex');
+// A real 4x3 PNG (made with sharp): uploads are decoded strictly, so a fake one is refused.
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000040000000308020000003b9639910000000970485973000003e8000003e801b57b526b00000011494441540899637868cc004708163a0700070a0cf1e11d2e920000000049454e44ae426082', 'hex');
 const PDF = Buffer.from('%PDF-1.4\n% test document\n');
 
 beforeAll(async () => {
@@ -337,7 +338,10 @@ describe('uploads and verification', () => {
     await api().post('/api/uploads').set(bearer(user.token)).attach('file', Buffer.from('hello'), 'notes.png').expect(415);
     await api().post('/api/uploads').set(bearer(user.token)).attach('file', PDF, 'flyer.pdf').expect(415);
     const up = await api().post('/api/uploads').set(bearer(user.token)).attach('file', PNG, 'photo.png').expect(201);
-    expect(up.body).toMatchObject({ path: expect.stringMatching(/^\/uploads\/[\w-]+\.png$/), mimeType: 'image/png' });
+    // Re-encoded to WebP with a thumbnail; both are served.
+    expect(up.body).toMatchObject({ path: expect.stringMatching(/^\/uploads\/[\w-]+\.webp$/), thumbnailPath: expect.stringMatching(/-480\.webp$/), mimeType: 'image/webp' });
+    await api().get(up.body.thumbnailPath).expect(200).expect('content-type', 'image/webp');
+    await api().get('/uploads/not-a-real-name.webp').expect(404);
     const served = await api().get(up.body.path).expect(200);
     expect(served.headers['x-content-type-options']).toBe('nosniff');
     expect(served.headers['content-security-policy']).toContain('sandbox');

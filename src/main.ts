@@ -1,10 +1,8 @@
-import { Logger, ValidationPipe } from '@nestjs/common';
+import { Logger, RequestMethod, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { mkdirSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { AppModule } from './app.module.js';
 import type { Env } from './config/env.js';
 
@@ -14,21 +12,8 @@ export function configureApp(app: NestExpressApplication) {
   // The web app's server calls this API on behalf of browsers and forwards their IP in
   // X-Forwarded-For; trusting only those hops keeps per-client rate limits honest.
   app.set('trust proxy', config.get('TRUST_PROXY', { infer: true }));
-  // Uploaded files: plain static files at /uploads (outside the /api prefix), never directory listings.
-  const uploadDir = resolve(config.get('UPLOAD_DIR', { infer: true }));
-  mkdirSync(uploadDir, { recursive: true });
-  app.useStaticAssets(uploadDir, {
-    prefix: '/uploads',
-    index: false,
-    dotfiles: 'deny',
-    fallthrough: true,
-    // Photos only ever render as images: never sniffed into HTML, never able to run anything if opened directly.
-    setHeaders: (res) => {
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-    },
-  });
-  app.setGlobalPrefix('api');
+  // Public photos are served at /uploads/<name> by PublicFilesController, outside the /api prefix.
+  app.setGlobalPrefix('api', { exclude: [{ path: 'uploads/:name', method: RequestMethod.GET }] });
   app.enableCors({ origin: config.get('FRONTEND_ORIGIN', { infer: true }).split(','), credentials: false });
   app.useGlobalPipes(
     new ValidationPipe({

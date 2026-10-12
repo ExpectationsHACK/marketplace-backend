@@ -1,4 +1,6 @@
-import { BadRequestException, Controller, Get, Global, Module, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Global, Module, Param, Post, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
+import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -17,7 +19,9 @@ export class UploadsController {
 
   /**
    * Upload one public photo (JPEG, PNG or WebP, max 5 MB) as multipart field
-   * "file". Put the returned `path` in images[], logoUrl, coverUrl or avatarUrl.
+   * "file". It's re-encoded (upright, metadata stripped, WebP up to 1600px)
+   * with a 480px thumbnail beside it. Put the returned `path` in images[],
+   * logoUrl, coverUrl or avatarUrl; `thumbnailPath` is derived, never stored.
    * ID documents don't come here: they go to /me/verification/*, privately.
    */
   @Post()
@@ -30,6 +34,30 @@ export class UploadsController {
   async upload(@UploadedFile() file?: Express.Multer.File) {
     if (!file) throw new BadRequestException('Attach the file as multipart field "file"');
     return this.files.savePublicImage(file.buffer);
+  }
+}
+
+/**
+ * Public photos at /uploads/<name> (outside the /api prefix), from disk or
+ * the bucket. Served here rather than as static files so both stores get the
+ * same safety headers.
+ */
+@ApiTags('uploads')
+@Controller('uploads')
+export class PublicFilesController {
+  constructor(private readonly files: FileStore) {}
+
+  @Get(':name')
+  @SkipThrottle()
+  async get(@Param('name') name: string, @Res() res: Response) {
+    const { data, mimeType } = await this.files.readPublic(name);
+    res.setHeader('Content-Type', mimeType);
+    // Names are random and never reused, so a copy can be kept forever.
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    // Photos only ever render as images: never sniffed into HTML, never able to run anything if opened directly.
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.end(data);
   }
 }
 
@@ -48,7 +76,7 @@ export class HealthController {
 
 @Global()
 @Module({
-  controllers: [UploadsController, HealthController],
+  controllers: [UploadsController, PublicFilesController, HealthController],
   providers: [FileStore],
   exports: [FileStore],
 })

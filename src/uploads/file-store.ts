@@ -1,9 +1,9 @@
 import { Injectable, NotFoundException, UnsupportedMediaTypeException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
 import type { Env } from '../config/env.js';
+import { processDocumentImage, processPhoto } from './images.js';
+import { DiskStore, S3Store, type ObjectStore } from './object-store.js';
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 
@@ -24,55 +24,98 @@ export function sniff(buf: Buffer): Kind | null {
 
 const MIME_BY_EXT: Record<Kind['ext'], string> = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf' };
 
-/** A stored file's name: a random UUID and its sniffed extension. Nothing a client chose. */
+/** A stored file's name: a random UUID and its extension. Nothing a client chose. */
 export const STORED_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp|pdf)$/;
+/** Public names also include each photo's thumbnail, `<uuid>-480.webp`. */
+export const PUBLIC_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(-480)?\.(jpg|png|webp)$/;
 
 /**
- * Two kinds of file, kept apart on disk:
- * - Public photos (listings, products, avatars): JPEG, PNG or WebP, served
- *   to anyone at /uploads/<name>.
- * - Private documents (ID cards, selfies): also PDF, stored outside the
- *   public folder and only ever streamed to moderators through the API.
+ * Two kinds of file, kept apart:
+ * - Public photos (listings, products, shops, avatars). Re-encoded on the way
+ *   in (upright, metadata and GPS stripped, WebP at up to 1600px, plus a
+ *   480px thumbnail) and served to anyone at /uploads/<name>.
+ * - Private documents (ID cards, selfies): photos re-encoded the same way at
+ *   a legible size, PDFs as sent. Only ever streamed to moderators.
  * PDFs are never public, so Sokoni's domain can't be used to host one.
+ *
+ * Where the bytes go is STORAGE_DRIVER: a folder on disk, or an S3-compatible bucket.
  */
 @Injectable()
 export class FileStore {
-  constructor(private readonly config: ConfigService<Env, true>) {}
+  private readonly publicStore: ObjectStore;
+  private readonly privateStore: ObjectStore;
 
-  private dir(which: 'public' | 'private') {
-    return resolve(this.config.get(which === 'public' ? 'UPLOAD_DIR' : 'PRIVATE_UPLOAD_DIR', { infer: true }));
+  constructor(config: ConfigService<Env, true>) {
+    const get = <K extends keyof Env>(key: K) => config.get(key, { infer: true });
+    if (get('STORAGE_DRIVER') === 's3') {
+      const client = S3Store.client({
+        region: get('S3_REGION'),
+        endpoint: get('S3_ENDPOINT'),
+        accessKeyId: get('S3_ACCESS_KEY_ID'),
+        secretAccessKey: get('S3_SECRET_ACCESS_KEY'),
+        forcePathStyle: get('S3_FORCE_PATH_STYLE'),
+      });
+      this.publicStore = new S3Store(client, get('S3_BUCKET'), 'public/');
+      this.privateStore = new S3Store(client, get('S3_PRIVATE_BUCKET') || get('S3_BUCKET'), 'private/');
+    } else {
+      this.publicStore = new DiskStore(get('UPLOAD_DIR'));
+      this.privateStore = new DiskStore(get('PRIVATE_UPLOAD_DIR'));
+    }
   }
 
-  private async save(which: 'public' | 'private', buf: Buffer, allowed: Kind['ext'][], refusal: string) {
-    const kind = sniff(buf);
-    if (!kind || !allowed.includes(kind.ext)) throw new UnsupportedMediaTypeException(refusal);
-    const dir = this.dir(which);
-    await mkdir(dir, { recursive: true });
-    const name = `${randomUUID()}.${kind.ext}`;
-    await writeFile(join(dir, name), buf);
-    return { name, mimeType: kind.mime, size: buf.length };
+  /** For tests: swap in any stores. */
+  static withStores(publicStore: ObjectStore, privateStore: ObjectStore): FileStore {
+    const store = Object.create(FileStore.prototype) as FileStore;
+    Object.assign(store, { publicStore, privateStore });
+    return store;
   }
 
-  /** A listing, product or profile photo. Returns its public path. */
+  private async decode<T>(work: () => Promise<T>, refusal: string): Promise<T> {
+    try {
+      return await work();
+    } catch {
+      // Corrupt, truncated, or too many pixels: not a photo we'll keep.
+      throw new UnsupportedMediaTypeException(refusal);
+    }
+  }
+
+  /** A listing, product, shop or profile photo. Returns its public path (and its thumbnail's). */
   async savePublicImage(buf: Buffer) {
-    const saved = await this.save('public', buf, ['jpg', 'png', 'webp'], 'Upload a JPEG, PNG or WebP photo');
-    return { path: `/uploads/${saved.name}`, mimeType: saved.mimeType, size: saved.size };
+    const refusal = 'Upload a JPEG, PNG or WebP photo';
+    const kind = sniff(buf);
+    if (!kind || kind.ext === 'pdf') throw new UnsupportedMediaTypeException(refusal);
+    const { full, thumb } = await this.decode(() => processPhoto(buf), refusal);
+    const id = randomUUID();
+    await Promise.all([this.publicStore.put(`${id}.webp`, full, 'image/webp'), this.publicStore.put(`${id}-480.webp`, thumb, 'image/webp')]);
+    return { path: `/uploads/${id}.webp`, thumbnailPath: `/uploads/${id}-480.webp`, mimeType: 'image/webp', size: full.length };
+  }
+
+  async readPublic(name: string): Promise<{ data: Buffer; mimeType: string }> {
+    if (!PUBLIC_NAME.test(name)) throw new NotFoundException('File not found');
+    const found = await this.publicStore.get(name);
+    if (!found) throw new NotFoundException('File not found');
+    return { data: found.data, mimeType: MIME_BY_EXT[name.split('.').pop() as Kind['ext']] };
   }
 
   /** An identity document (photo or PDF) or a selfie (photo). Returns a private storage key. */
   async savePrivateDocument(buf: Buffer, allowPdf: boolean) {
-    const allowed: Kind['ext'][] = allowPdf ? ['jpg', 'png', 'webp', 'pdf'] : ['jpg', 'png', 'webp'];
-    const saved = await this.save('private', buf, allowed, allowPdf ? 'Upload a JPEG, PNG or WebP photo, or a PDF' : 'Upload a JPEG, PNG or WebP photo');
-    return saved.name;
+    const refusal = allowPdf ? 'Upload a JPEG, PNG or WebP photo, or a PDF' : 'Upload a JPEG, PNG or WebP photo';
+    const kind = sniff(buf);
+    if (!kind || (kind.ext === 'pdf' && !allowPdf)) throw new UnsupportedMediaTypeException(refusal);
+    const id = randomUUID();
+    if (kind.ext === 'pdf') {
+      await this.privateStore.put(`${id}.pdf`, buf, 'application/pdf');
+      return `${id}.pdf`;
+    }
+    const image = await this.decode(() => processDocumentImage(buf), refusal);
+    await this.privateStore.put(`${id}.jpg`, image, 'image/jpeg');
+    return `${id}.jpg`;
   }
 
   async readPrivate(key: string): Promise<{ data: Buffer; mimeType: string }> {
     if (!STORED_NAME.test(key)) throw new NotFoundException('File not found');
-    try {
-      const data = await readFile(join(this.dir('private'), key));
-      return { data, mimeType: MIME_BY_EXT[key.split('.').pop() as Kind['ext']] };
-    } catch {
-      throw new NotFoundException('File not found');
-    }
+    const found = await this.privateStore.get(key);
+    if (!found) throw new NotFoundException('File not found');
+    return { data: found.data, mimeType: MIME_BY_EXT[key.split('.').pop() as Kind['ext']] };
   }
 }
