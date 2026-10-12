@@ -6,7 +6,7 @@ Every endpoint the Sokoni frontend needs, with its request and response. The exa
 - **Interactive docs:** `http://localhost:4000/api/docs` (Swagger UI); the OpenAPI JSON is at `/api/docs-json`. On by default in development, off in production unless `SWAGGER_ENABLED=true`.
 - **Uploaded photos** are served outside the prefix: `http://localhost:4000/uploads/<file>`. ID documents are never served there; see [Verification](#verification).
 
-There are 63 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
+There are 65 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
 
 ---
 
@@ -178,6 +178,7 @@ interface Review {
   comment?: string;
   createdAt: string;
   from: SellerSummary; // the reviewer
+  reply?: { body: string; at: string }; // the reviewed person's public answer
 }
 
 interface Page<T> {
@@ -218,7 +219,9 @@ interface Page<T> {
 | GET | [`/users/:id/listings`](#get-usersidlistings) | | A person's live listings |
 | GET | [`/users/:id/storefront`](#get-usersidstorefront) | | A person's shop |
 | GET | [`/users/:id/reviews`](#get-usersidreviews) | | Reviews of a person |
-| POST | [`/users/:id/reviews`](#post-usersidreviews) | 🔒 | Review a seller |
+| POST | [`/users/:id/reviews`](#post-usersidreviews) | 🔒 | Review someone you've dealt with |
+| GET | [`/users/:id/review-eligibility`](#get-usersidreview-eligibility) | 🔒 | Can I review this person? |
+| PUT | [`/reviews/:id/reply`](#put-reviewsidreply) | 🔒 | Answer a review of you |
 | GET | [`/search`](#get-search) | | Search listings, shops and sellers, with a top result |
 | GET | [`/categories`](#get-categories) | | Listing categories with live counts |
 | GET | [`/categories/shops`](#get-categoriesshops) | | Suggested shop categories |
@@ -665,7 +668,7 @@ Any subset of the create fields, plus:
 
 ### POST /users/:id/reviews
 
-🔒 One review per buyer per seller.
+🔒 One review per person reviewed, and only after a real exchange: a chat where you both wrote. That keeps strangers from rating someone they never dealt with.
 
 ```json
 { "rating": 5, "comment": "Exactly as described, delivered next day." }
@@ -673,7 +676,23 @@ Any subset of the create fields, plus:
 
 `rating` is 1–5. `comment` is optional, at most 1000 characters.
 
-**201** `Review`. **409** if you've already reviewed this seller. **400** if you try to review yourself.
+**201** `Review`. **403** if you haven't chatted with them yet. **409** if you've already reviewed them. **400** if you try to review yourself.
+
+### GET /users/:id/review-eligibility
+
+🔒 Whether you may review this person, so the UI can offer the form only when it would work.
+
+**200** `{ "canReview": true }`, or `{ "canReview": false, "reason": "SELF" | "NO_CONVERSATION" | "ALREADY_REVIEWED" }`.
+
+### PUT /reviews/:id/reply
+
+🔒 The reviewed person's public answer. Sending it again replaces it.
+
+```json
+{ "body": "Thank you Grace, enjoy the fabric!" }
+```
+
+**200** `Review`, now with `reply: { body, at }`. **403** for anyone but the person reviewed. **404** for an unknown review.
 
 ---
 
@@ -1198,6 +1217,7 @@ A few more details:
 | `POST /storefronts` | `app/onboarding/onboarding-wizard.tsx` |
 | `PATCH /storefronts/:id`, `PATCH /products/:id` | `app/dashboard/storefront/storefront-editor.tsx` |
 | `GET /users/:id` and its `/listings`, `/storefront` and `/reviews` | Profile, listing and shop pages |
+| `POST /users/:id/reviews`, `GET /users/:id/review-eligibility`, `PUT /reviews/:id/reply` | `components/review-form.tsx` on profiles |
 | `GET /search` | `app/search/page.tsx` |
 | `GET /me/dashboard`, `GET /me/listings` | The seller hub, and the sidebar's "My ads" |
 | `PUT` and `DELETE /me/saved/:id`, `PUT` and `DELETE /me/following/:id`, `POST /me/recent` | `lib/session.tsx` (save, follow, recently viewed) |
@@ -1207,5 +1227,5 @@ A few more details:
 
 Not used by the web app yet:
 
-- `DELETE /products/:id` and `POST /users/:id/reviews`, which have no controls yet.
+- `DELETE /products/:id`, which has no control yet.
 - `GET /me/saved` and `GET /me/following`, because the library covers them.

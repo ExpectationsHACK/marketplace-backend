@@ -100,7 +100,6 @@ Each feature is a single `*.module.ts` holding its DTOs, service, controller and
 | Database | SQLite file | Use Postgres. See below. |
 | File storage | Local disk (`UPLOAD_DIR`) | Use object storage such as S3 or Supabase Storage. Only the upload handler in `src/uploads/uploads.module.ts` changes, because records store URLs. |
 | Sessions | One 7-day access token; signing out only deletes the cookie | Refresh tokens, and server-side revocation (a token version on the user) for sign-out-everywhere. |
-| Reviews | Anyone signed in can review any seller | Allow reviews only after a real conversation or deal with that seller. |
 | Shop WhatsApp number | Changing it needs no confirmation | Confirm the new number with a one-time code: buyers pay through it. |
 | Rate limits | In memory, per process | A shared store (Redis) once there's more than one API process. |
 | Custom domains | Saved as `PENDING` | Check DNS and issue SSL certificates, then set `VERIFIED`. |

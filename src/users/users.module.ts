@@ -3,12 +3,14 @@ import {
   Body,
   ConflictException,
   Controller,
+  ForbiddenException,
   Get,
   Injectable,
   Module,
   NotFoundException,
   Param,
   Post,
+  Put,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -47,6 +49,13 @@ export class CreateReviewDto {
   comment?: string;
 }
 
+export class ReplyDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  body: string;
+}
+
 export interface ReviewDto {
   id: string;
   fromUserId: string;
@@ -55,6 +64,14 @@ export interface ReviewDto {
   comment?: string;
   createdAt: string;
   from: SellerSummary;
+  /** The reviewed person's public answer. */
+  reply?: { body: string; at: string };
+}
+
+/** Whether the signed-in person may review this one, and if not, why. */
+export interface ReviewEligibility {
+  canReview: boolean;
+  reason?: 'SELF' | 'NO_CONVERSATION' | 'ALREADY_REVIEWED';
 }
 
 export interface ProfileDto extends PublicUser {
@@ -123,12 +140,46 @@ export class UsersService {
       comment: r.comment ?? undefined,
       createdAt: r.createdAt.toISOString(),
       from: toSeller(r.from),
+      reply: r.reply && r.repliedAt ? { body: r.reply, at: r.repliedAt.toISOString() } : undefined,
     }));
+  }
+
+  /**
+   * A review needs a real exchange: a chat where both people wrote. That keeps
+   * strangers from rating someone they never dealt with, for better or worse.
+   */
+  private async dealtWith(a: string, b: string): Promise<boolean> {
+    const shared = await this.prisma.conversation.findMany({
+      where: { AND: [{ participants: { some: { userId: a } } }, { participants: { some: { userId: b } } }] },
+      select: { messages: { select: { senderId: true }, distinct: ['senderId'] } },
+    });
+    return shared.some((c) => c.messages.some((m) => m.senderId === a) && c.messages.some((m) => m.senderId === b));
+  }
+
+  async eligibility(author: AuthUser, toUserId: string): Promise<ReviewEligibility> {
+    if (author.id === toUserId) return { canReview: false, reason: 'SELF' };
+    await this.exists(toUserId);
+    const existing = await this.prisma.review.count({ where: { fromUserId: author.id, toUserId } });
+    if (existing) return { canReview: false, reason: 'ALREADY_REVIEWED' };
+    if (!(await this.dealtWith(author.id, toUserId))) return { canReview: false, reason: 'NO_CONVERSATION' };
+    return { canReview: true };
+  }
+
+  /** The reviewed person answers a review on their profile, publicly. Replying again replaces it. */
+  async reply(user: AuthUser, reviewId: string, dto: ReplyDto): Promise<ReviewDto> {
+    const review = await this.prisma.review.findUnique({ where: { id: reviewId }, select: { toUserId: true } });
+    if (!review) throw new NotFoundException('Review not found');
+    if (review.toUserId !== user.id) throw new ForbiddenException('Only the person reviewed can reply');
+    await this.prisma.review.update({ where: { id: reviewId }, data: { reply: dto.body.trim(), repliedAt: new Date() } });
+    return (await this.reviews(user.id)).find((r) => r.id === reviewId)!;
   }
 
   async review(author: AuthUser, toUserId: string, dto: CreateReviewDto) {
     if (author.id === toUserId) throw new BadRequestException("You can't review yourself");
     await this.exists(toUserId);
+    if (!(await this.dealtWith(author.id, toUserId))) {
+      throw new ForbiddenException("You can review someone once you've chatted with them about a deal");
+    }
     try {
       await this.prisma.review.create({
         data: { fromUserId: author.id, toUserId, rating: dto.rating, comment: dto.comment?.trim() },
@@ -177,10 +228,33 @@ export class UsersController {
   review(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: CreateReviewDto) {
     return this.users.review(user, id, dto);
   }
+
+  /** Can I review this person? (Only after a chat where you both wrote, and only once.) */
+  @Get(':id/review-eligibility')
+  @RequireAuth()
+  @ApiBearerAuth()
+  eligibility(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.users.eligibility(user, id);
+  }
+}
+
+@ApiTags('users')
+@Controller('reviews')
+export class ReviewsController {
+  constructor(private readonly users: UsersService) {}
+
+  /** The reviewed person's public answer to a review. Sending it again replaces it. */
+  @Put(':id/reply')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @RequireAuth()
+  @ApiBearerAuth()
+  reply(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReplyDto) {
+    return this.users.reply(user, id, dto);
+  }
 }
 
 @Module({
-  controllers: [UsersController],
+  controllers: [UsersController, ReviewsController],
   providers: [UsersService],
 })
 export class UsersModule {}

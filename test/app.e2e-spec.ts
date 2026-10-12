@@ -295,13 +295,36 @@ describe('conversations', () => {
 });
 
 describe('reviews', () => {
-  it('allows one review per seller, never yourself', async () => {
+  it('only after a real exchange, once per seller, never yourself; the seller can answer', async () => {
     const reviewer = await signIn('+234 803 000 0007', 'Chidi Reviewer');
+    const tunde = await signIn('+234 810 552 6671');
+    const eligibility = async () => (await api().get('/api/users/u4/review-eligibility').set(bearer(reviewer.token)).expect(200)).body;
+
+    // A stranger can't rate someone they never dealt with.
+    expect(await eligibility()).toEqual({ canReview: false, reason: 'NO_CONVERSATION' });
+    await api().post('/api/users/u4/reviews').set(bearer(reviewer.token)).send({ rating: 1 }).expect(403);
+
+    // One message isn't an exchange; a reply makes it one.
+    const chat = await api().post('/api/conversations').set(bearer(reviewer.token)).send({ withUserId: 'u4', listingId: 'l1' }).expect(200);
+    await api().post(`/api/conversations/${chat.body.id}/messages`).set(bearer(reviewer.token)).send({ body: 'Still available?' }).expect(201);
+    expect((await eligibility()).reason).toBe('NO_CONVERSATION');
+    await api().post(`/api/conversations/${chat.body.id}/messages`).set(bearer(tunde.token)).send({ body: 'Yes, come by today.' }).expect(201);
+    expect(await eligibility()).toEqual({ canReview: true });
+
     await api().post('/api/users/u4/reviews').set(bearer(reviewer.token)).send({ rating: 6 }).expect(400);
     const created = await api().post('/api/users/u4/reviews').set(bearer(reviewer.token)).send({ rating: 4, comment: 'Smooth handover.' }).expect(201);
     expect(created.body).toMatchObject({ rating: 4, from: { name: 'Chidi Reviewer' } });
     await api().post('/api/users/u4/reviews').set(bearer(reviewer.token)).send({ rating: 5 }).expect(409);
+    expect((await eligibility()).reason).toBe('ALREADY_REVIEWED');
     await api().post(`/api/users/${reviewer.user.id}/reviews`).set(bearer(reviewer.token)).send({ rating: 5 }).expect(400);
+
+    // Only the reviewed person replies; replying again replaces it.
+    await api().put(`/api/reviews/${created.body.id}/reply`).set(bearer(reviewer.token)).send({ body: 'Me again' }).expect(403);
+    await api().put(`/api/reviews/${created.body.id}/reply`).set(bearer(tunde.token)).send({ body: 'Thanks Chidi!' }).expect(200);
+    const replied = await api().put(`/api/reviews/${created.body.id}/reply`).set(bearer(tunde.token)).send({ body: 'Thanks, Chidi. Come again.' }).expect(200);
+    expect(replied.body.reply).toMatchObject({ body: 'Thanks, Chidi. Come again.', at: expect.any(String) });
+    const listed = (await api().get('/api/users/u4/reviews').expect(200)).body.find((r: { id: string }) => r.id === created.body.id);
+    expect(listed.reply.body).toBe('Thanks, Chidi. Come again.');
   });
 });
 

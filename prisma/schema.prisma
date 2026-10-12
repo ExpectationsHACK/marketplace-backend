@@ -206,6 +206,9 @@ model Review {
   to         User     @relation("ReviewTo", fields: [toUserId], references: [id], onDelete: Cascade)
   rating     Int
   comment    String?
+  /// The reviewed person's public answer (one, editable).
+  reply      String?
+  repliedAt  DateTime?
   createdAt  DateTime @default(now())
 
   @@unique([fromUserId, toUserId])
