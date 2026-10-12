@@ -548,3 +548,36 @@ describe('moderation console', () => {
     expect(audit[2]).toMatchObject({ targetId: scam, targetLabel: 'Console scam listing', note: 'Deposit scam', actor: { id: mod.user.id } });
   });
 });
+
+describe('chat safety', () => {
+  it('flags scam patterns, and a block stops messages both ways', async () => {
+    const buyer = await signIn('+256 790 000 030', 'Safety Buyer');
+    const tunde = await signIn('+234 810 552 6671');
+    const chat = (await api().post('/api/conversations').set(bearer(buyer.token)).send({ withUserId: 'u4', listingId: 'l12' }).expect(200)).body;
+
+    const sent = await api().post(`/api/conversations/${chat.id}/messages`).set(bearer(tunde.token)).send({ body: 'Send a deposit first and I will hold them' }).expect(201);
+    expect(sent.body.warnings).toEqual(['UPFRONT_PAYMENT']);
+    const thread = (await api().get(`/api/conversations/${chat.id}`).set(bearer(buyer.token)).expect(200)).body;
+    expect(thread.messages.at(-1).warnings).toEqual(['UPFRONT_PAYMENT']);
+    expect(thread).toMatchObject({ canReply: true, blockedByMe: false });
+
+    await api().put(`/api/me/blocks/${buyer.user.id}`).set(bearer(buyer.token)).expect(400);
+    await api().put('/api/me/blocks/u4').set(bearer(buyer.token)).expect(204);
+    await api().put('/api/me/blocks/u4').set(bearer(buyer.token)).expect(204);
+
+    // Neither side can write while it stands; the blocked side isn't told why.
+    const mine = await api().post(`/api/conversations/${chat.id}/messages`).set(bearer(buyer.token)).send({ body: 'hello?' }).expect(403);
+    expect(mine.body.message).toMatch(/Unblock/);
+    const theirs = await api().post(`/api/conversations/${chat.id}/messages`).set(bearer(tunde.token)).send({ body: 'still there?' }).expect(403);
+    expect(theirs.body.message).toBe("You can't message this person");
+    await api().post('/api/conversations').set(bearer(tunde.token)).send({ withUserId: buyer.user.id }).expect(403);
+
+    const fromTunde = (await api().get(`/api/conversations/${chat.id}`).set(bearer(tunde.token)).expect(200)).body;
+    expect(fromTunde).toMatchObject({ canReply: false, blockedByMe: false });
+    const list = (await api().get('/api/me/blocks').set(bearer(buyer.token)).expect(200)).body;
+    expect(list.map((b: { user: { id: string } }) => b.user.id)).toEqual(['u4']);
+
+    await api().delete('/api/me/blocks/u4').set(bearer(buyer.token)).expect(204);
+    await api().post(`/api/conversations/${chat.id}/messages`).set(bearer(buyer.token)).send({ body: 'Sorry, back again' }).expect(201);
+  });
+});

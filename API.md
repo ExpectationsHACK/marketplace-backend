@@ -6,7 +6,7 @@ Every endpoint the Sokoni frontend needs, with its request and response. The exa
 - **Interactive docs:** `http://localhost:4000/api/docs` (Swagger UI); the OpenAPI JSON is at `/api/docs-json`. On by default in development, off in production unless `SWAGGER_ENABLED=true`.
 - **Uploaded photos** are served outside the prefix: `http://localhost:4000/uploads/<file>`. ID documents are never served there; see [Verification](#verification).
 
-There are 65 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
+There are 68 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
 
 ---
 
@@ -156,6 +156,8 @@ interface Message {
   senderId: string;
   body: string;
   createdAt: string;
+  /** Scam patterns spotted in the body: UPFRONT_PAYMENT, CODE_REQUEST, OFF_PLATFORM_PAYMENT, LINK. A caution, never a block. */
+  warnings?: ("UPFRONT_PAYMENT" | "CODE_REQUEST" | "OFF_PLATFORM_PAYMENT" | "LINK")[];
 }
 
 /** One chat, from the signed-in user's side. */
@@ -168,6 +170,8 @@ interface ConversationSummary {
   lastMessage?: Message;
   lastMessageAt: string;
   unread: boolean; // the latest message is theirs and newer than my last read
+  canReply: boolean; // false while either person has blocked the other
+  blockedByMe: boolean; // I blocked them (a block against me shows only as canReply: false)
 }
 
 interface Review {
@@ -244,6 +248,9 @@ interface Page<T> {
 | GET | [`/conversations/:id/messages`](#get-conversationsidmessages) | 🔒 | Older messages |
 | POST | [`/conversations/:id/messages`](#post-conversationsidmessages) | 🔒 | Send a message |
 | POST | [`/conversations/:id/read`](#post-conversationsidread) | 🔒 | Mark a chat read |
+| GET | [`/me/blocks`](#blocking) | 🔒 | People I've blocked |
+| PUT | [`/me/blocks/:userId`](#blocking) | 🔒 | Block someone |
+| DELETE | [`/me/blocks/:userId`](#blocking) | 🔒 | Unblock someone |
 | GET | [`/me/verification`](#get-meverification) | 🔒 | My ID-verification status |
 | POST | [`/me/verification/phone/request`](#post-meverificationphonerequest) | 🔒 | Text a code to confirm my phone |
 | POST | [`/me/verification/phone/confirm`](#post-meverificationphoneconfirm) | 🔒 | Confirm my phone |
@@ -988,6 +995,14 @@ The listing must belong to one of you. A chat displays its listing as the subjec
 `body` is 1–2000 characters. The sender is always the signed-in user. Sending a message also marks the chat read for you.
 
 **201** `Message`.
+
+### Blocking
+
+🔒 `PUT /me/blocks/:userId` blocks someone (**204**, idempotent; **400** for yourself), `DELETE /me/blocks/:userId` unblocks (**204**), and `GET /me/blocks` lists `[{ user: SellerSummary, at }]`. While a block stands, neither person can open a chat with the other or send in an existing one (**403**). The blocker is told to unblock; the blocked person just gets "You can't message this person".
+
+### Scam warnings
+
+Every message is checked for patterns common in marketplace scams: money asked for before viewing, requests for codes or PINs, gift cards or crypto, and links. Matches come back as `warnings` on the message, for the reader's chat to show a caution. Messages are never blocked for this.
 
 ### POST /conversations/:id/read
 

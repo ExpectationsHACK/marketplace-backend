@@ -4,6 +4,7 @@
 // omitted when absent, exactly as the frontend types declare them.
 
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js';
+import { scamSignals, type ScamSignal } from '../conversations/scam-signals.js';
 
 // ---------------------------------------------------------------- includes
 
@@ -119,6 +120,8 @@ export interface MessageDto {
   senderId: string;
   body: string;
   createdAt: string;
+  /** Scam patterns spotted in the body (see conversations/scam-signals.ts); the reader's chat shows a caution. */
+  warnings?: ScamSignal[];
 }
 
 export interface Page<T> {
@@ -213,7 +216,15 @@ export function toProduct(p: ProductRow): ProductDto {
 }
 
 export function toMessage(m: MessageRow): MessageDto {
-  return { id: m.id, conversationId: m.conversationId, senderId: m.senderId, body: m.body, createdAt: m.createdAt.toISOString() };
+  const warnings = scamSignals(m.body);
+  return {
+    id: m.id,
+    conversationId: m.conversationId,
+    senderId: m.senderId,
+    body: m.body,
+    createdAt: m.createdAt.toISOString(),
+    ...(warnings.length ? { warnings } : {}),
+  };
 }
 
 /** Public feeds: live and not past expiry. */

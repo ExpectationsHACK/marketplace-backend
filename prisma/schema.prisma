@@ -95,6 +95,8 @@ model User {
   moderationActions ModerationAction[]        @relation("ModerationActor")
   messages          Message[]
   saved             SavedListing[]
+  blocks            Block[]                   @relation("Blocker")
+  blockedBy         Block[]                   @relation("Blocked")
   follows           Follow[]
   recentViews       RecentView[]
   verification      Verification?
@@ -199,17 +201,17 @@ model ListingImage {
 }
 
 model Review {
-  id         String   @id @default(cuid())
+  id         String    @id @default(cuid())
   fromUserId String
-  from       User     @relation("ReviewFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
+  from       User      @relation("ReviewFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
   toUserId   String
-  to         User     @relation("ReviewTo", fields: [toUserId], references: [id], onDelete: Cascade)
+  to         User      @relation("ReviewTo", fields: [toUserId], references: [id], onDelete: Cascade)
   rating     Int
   comment    String?
   /// The reviewed person's public answer (one, editable).
   reply      String?
   repliedAt  DateTime?
-  createdAt  DateTime @default(now())
+  createdAt  DateTime  @default(now())
 
   @@unique([fromUserId, toUserId])
   @@index([toUserId])
@@ -246,6 +248,18 @@ model Message {
   createdAt      DateTime     @default(now())
 
   @@index([conversationId, createdAt])
+}
+
+/// "I don't want to hear from this person." Stops messages both ways while it stands.
+model Block {
+  blockerId String
+  blocker   User     @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String
+  blocked   User     @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([blockerId, blockedId])
+  @@index([blockedId])
 }
 
 model SavedListing {

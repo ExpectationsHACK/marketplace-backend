@@ -4,12 +4,14 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Delete,
   HttpCode,
   Injectable,
   Module,
   NotFoundException,
   Param,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -20,9 +22,12 @@ import { CurrentUser, RequireAuth, type AuthUser } from '../common/auth.js';
 import {
   listingInclude,
   sellerIdsAmong,
+  sellerSelect,
   toListing,
   toMessage,
   toPublicUser,
+  toSeller,
+  type SellerSummary,
   type ListingDto,
   type MessageDto,
   type PublicUser,
@@ -78,6 +83,10 @@ export interface ConversationSummary {
   lastMessageAt: string;
   /** True when the latest message is from the other person and newer than my last read. */
   unread: boolean;
+  /** False while either person has blocked the other. */
+  canReply: boolean;
+  /** I blocked them (so I can offer "Unblock"). A block against me is never revealed beyond canReply. */
+  blockedByMe: boolean;
 }
 
 type ConversationRow = {
@@ -111,7 +120,15 @@ export class ConversationsService {
   /** Summaries for these rows from `userId`'s side; one query decides whose numbers are public. */
   private async toSummaries(userId: string, rows: ConversationRow[]): Promise<ConversationSummary[]> {
     const others = rows.map((c) => c.participants.find((p) => p.userId !== userId)!);
-    const sellers = await sellerIdsAmong(this.prisma, [...new Set(others.map((o) => o.userId))]);
+    const otherIds = [...new Set(others.map((o) => o.userId))];
+    const [sellers, blocks] = await Promise.all([
+      sellerIdsAmong(this.prisma, otherIds),
+      this.prisma.block.findMany({
+        where: { OR: [{ blockerId: userId, blockedId: { in: otherIds } }, { blockedId: userId, blockerId: { in: otherIds } }] },
+      }),
+    ]);
+    const iBlocked = new Set(blocks.filter((b) => b.blockerId === userId).map((b) => b.blockedId));
+    const blockedMe = new Set(blocks.filter((b) => b.blockedId === userId).map((b) => b.blockerId));
     return rows.map((c, i) => {
       const me = c.participants.find((p) => p.userId === userId);
       const other = others[i];
@@ -126,8 +143,20 @@ export class ConversationsService {
         lastMessage: last ? toMessage(last) : undefined,
         lastMessageAt: c.lastMessageAt.toISOString(),
         unread: Boolean(last && last.senderId !== userId && (!me?.lastReadAt || me.lastReadAt < last.createdAt)),
+        canReply: !iBlocked.has(other.userId) && !blockedMe.has(other.userId),
+        blockedByMe: iBlocked.has(other.userId),
       };
     });
+  }
+
+  /** Either way round: a block stops the conversation for both. */
+  private async assertNotBlocked(a: string, b: string) {
+    const block = await this.prisma.block.findFirst({
+      where: { OR: [{ blockerId: a, blockedId: b }, { blockerId: b, blockedId: a }] },
+      select: { blockerId: true },
+    });
+    if (!block) return;
+    throw new ForbiddenException(block.blockerId === a ? 'You blocked this person. Unblock them to send messages.' : "You can't message this person");
   }
 
   async list(user: AuthUser): Promise<ConversationSummary[]> {
@@ -144,6 +173,7 @@ export class ConversationsService {
     if (dto.withUserId === user.id) throw new BadRequestException("You can't message yourself");
     const other = await this.prisma.user.count({ where: { id: dto.withUserId } });
     if (!other) throw new NotFoundException('User not found');
+    await this.assertNotBlocked(user.id, dto.withUserId);
     if (dto.listingId) {
       const listing = await this.prisma.listing.findUnique({ where: { id: dto.listingId }, select: { sellerId: true } });
       if (!listing) throw new NotFoundException('Listing not found');
@@ -201,6 +231,8 @@ export class ConversationsService {
 
   async send(user: AuthUser, id: string, dto: SendMessageDto): Promise<MessageDto> {
     await this.assertParticipant(user, id);
+    const other = await this.prisma.conversationParticipant.findFirst({ where: { conversationId: id, userId: { not: user.id } }, select: { userId: true } });
+    if (other) await this.assertNotBlocked(user.id, other.userId);
     const body = dto.body.trim();
     if (!body) throw new BadRequestException('Write a message first');
     const now = new Date();
@@ -271,8 +303,63 @@ export class ConversationsController {
   }
 }
 
+@Injectable()
+export class BlocksService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async list(user: AuthUser): Promise<{ user: SellerSummary; at: string }[]> {
+    const rows = await this.prisma.block.findMany({
+      where: { blockerId: user.id },
+      include: { blocked: { select: sellerSelect } },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map((b) => ({ user: toSeller(b.blocked), at: b.createdAt.toISOString() }));
+  }
+
+  async block(user: AuthUser, userId: string) {
+    if (userId === user.id) throw new BadRequestException("You can't block yourself");
+    if (!(await this.prisma.user.count({ where: { id: userId } }))) throw new NotFoundException('User not found');
+    await this.prisma.block.upsert({
+      where: { blockerId_blockedId: { blockerId: user.id, blockedId: userId } },
+      create: { blockerId: user.id, blockedId: userId },
+      update: {},
+    });
+  }
+
+  async unblock(user: AuthUser, userId: string) {
+    await this.prisma.block.deleteMany({ where: { blockerId: user.id, blockedId: userId } });
+  }
+}
+
+@ApiTags('conversations')
+@ApiBearerAuth()
+@RequireAuth()
+@Controller('me/blocks')
+export class BlocksController {
+  constructor(private readonly blocks: BlocksService) {}
+
+  /** People I've blocked, most recent first. */
+  @Get()
+  list(@CurrentUser() user: AuthUser) {
+    return this.blocks.list(user);
+  }
+
+  /** Stop messages both ways with this person. Idempotent. */
+  @Put(':userId')
+  @HttpCode(204)
+  block(@CurrentUser() user: AuthUser, @Param('userId') userId: string) {
+    return this.blocks.block(user, userId);
+  }
+
+  @Delete(':userId')
+  @HttpCode(204)
+  unblock(@CurrentUser() user: AuthUser, @Param('userId') userId: string) {
+    return this.blocks.unblock(user, userId);
+  }
+}
+
 @Module({
-  controllers: [ConversationsController],
-  providers: [ConversationsService],
+  controllers: [ConversationsController, BlocksController],
+  providers: [ConversationsService, BlocksService],
 })
 export class ConversationsModule {}
