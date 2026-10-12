@@ -20,6 +20,7 @@ import { ModerationModule } from './moderation/moderation.module.js';
 import { AlertsModule } from './alerts/alerts.module.js';
 import { ShopStatsModule } from './storefronts/stats.module.js';
 import { RealtimeModule } from './realtime/realtime.module.js';
+import { SmsModule } from './sms/sms.module.js';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { RealtimeModule } from './realtime/realtime.module.js';
     AlertsModule,
     ShopStatsModule,
     RealtimeModule,
+    SmsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

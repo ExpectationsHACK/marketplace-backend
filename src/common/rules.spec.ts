@@ -103,9 +103,11 @@ describe('uploads config', () => {
   });
 
   it('keeps the API docs off in production unless asked', () => {
+    // Production also needs a real SMS provider.
+    const prod = { ...base, NODE_ENV: 'production', SMS_PROVIDER: 'twilio', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', TWILIO_FROM: '+15550001' };
     expect(validateEnv(base).SWAGGER_ENABLED).toBe(true);
-    expect(validateEnv({ ...base, NODE_ENV: 'production' }).SWAGGER_ENABLED).toBe(false);
-    expect(validateEnv({ ...base, NODE_ENV: 'production', SWAGGER_ENABLED: 'true' }).SWAGGER_ENABLED).toBe(true);
+    expect(validateEnv(prod).SWAGGER_ENABLED).toBe(false);
+    expect(validateEnv({ ...prod, SWAGGER_ENABLED: 'true' }).SWAGGER_ENABLED).toBe(true);
   });
 });
 

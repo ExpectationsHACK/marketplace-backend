@@ -414,6 +414,18 @@ model SavedSearch {
 enum NotificationKind {
   NEW_MATCH
   PRICE_DROP
+  /// For staff: operational alerts such as SMS volume.
+  SYSTEM
+}
+
+/// Texts sent per UTC day: the spend watch (alert once past SMS_DAILY_ALERT_AT, stop at SMS_DAILY_CAP).
+model SmsDailyCount {
+  /// YYYY-MM-DD, UTC.
+  day       String    @id
+  sent      Int       @default(0)
+  failed    Int       @default(0)
+  /// When today's high-volume alert went out; set once.
+  alertedAt DateTime?
 }
 
 /// Something worth telling a person about. Read in the app; push delivery comes later.

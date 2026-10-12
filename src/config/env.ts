@@ -19,6 +19,26 @@ export interface Env {
   SWAGGER_ENABLED: boolean;
   /** Express "trust proxy" setting: which hops may set X-Forwarded-For (the rate limiter keys on the client IP). */
   TRUST_PROXY: boolean | number | string;
+  /** Who delivers texts. `log` (development) only writes them to the server log. */
+  SMS_PROVIDER: 'log' | 'africastalking' | 'twilio';
+  AT_USERNAME: string;
+  AT_API_KEY: string;
+  /** Registered alphanumeric sender ID or short code; empty uses the account default. */
+  AT_SENDER_ID: string;
+  AT_SANDBOX: boolean;
+  TWILIO_ACCOUNT_SID: string;
+  TWILIO_AUTH_TOKEN: string;
+  /** A sender number (+…) or a Messaging Service SID (MG…). */
+  TWILIO_FROM: string;
+  /** Texts a day that trigger an alert to admins (0 = off). */
+  SMS_DAILY_ALERT_AT: number;
+  /** Texts a day after which sending stops until midnight UTC (0 = no cap). */
+  SMS_DAILY_CAP: number;
+  /** Your provider's price per text, for cost estimates (0 = unknown). */
+  SMS_UNIT_COST: number;
+  SMS_COST_CURRENCY: string;
+  /** Optional: alerts are also POSTed here as JSON `{ text }` (Slack-compatible). */
+  SMS_ALERT_WEBHOOK_URL: string;
 }
 
 export function validateEnv(raw: Record<string, unknown>): Env {
@@ -43,6 +63,24 @@ export function validateEnv(raw: Record<string, unknown>): Env {
   const otpDevEcho = str('OTP_DEV_ECHO', 'false') === 'true';
   if (otpDevEcho && nodeEnv === 'production') errors.push('OTP_DEV_ECHO must be false in production');
 
+  const smsProvider = str('SMS_PROVIDER', 'log') as Env['SMS_PROVIDER'];
+  if (!['log', 'africastalking', 'twilio'].includes(smsProvider)) errors.push('SMS_PROVIDER must be log, africastalking or twilio');
+  // With no texts going out and no dev echo, nobody could sign in.
+  if (smsProvider === 'log' && nodeEnv === 'production') errors.push('SMS_PROVIDER must be a real provider in production (africastalking or twilio)');
+  const need = (key: string) => {
+    if (!(typeof raw[key] === 'string' && (raw[key] as string).length > 0)) errors.push(`${key} is required when SMS_PROVIDER=${smsProvider}`);
+    return typeof raw[key] === 'string' ? (raw[key] as string) : '';
+  };
+  const count = (key: string, fallback: string) => {
+    const n = Number(str(key, fallback));
+    if (!Number.isInteger(n) || n < 0) errors.push(`${key} must be a whole number, 0 or more`);
+    return n;
+  };
+  const unitCost = Number(str('SMS_UNIT_COST', '0'));
+  if (!Number.isFinite(unitCost) || unitCost < 0) errors.push('SMS_UNIT_COST must be a number, 0 or more');
+  const webhook = str('SMS_ALERT_WEBHOOK_URL', '');
+  if (webhook && !/^https:\/\//.test(webhook)) errors.push('SMS_ALERT_WEBHOOK_URL must be an https:// URL');
+
   const env: Env = {
     NODE_ENV: nodeEnv,
     PORT: port,
@@ -56,6 +94,19 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     PRIVATE_UPLOAD_DIR: str('PRIVATE_UPLOAD_DIR', './private-uploads'),
     SWAGGER_ENABLED: str('SWAGGER_ENABLED', nodeEnv === 'production' ? 'false' : 'true') === 'true',
     TRUST_PROXY: parseTrustProxy(str('TRUST_PROXY', 'loopback')),
+    SMS_PROVIDER: smsProvider,
+    AT_USERNAME: smsProvider === 'africastalking' ? need('AT_USERNAME') : '',
+    AT_API_KEY: smsProvider === 'africastalking' ? need('AT_API_KEY') : '',
+    AT_SENDER_ID: str('AT_SENDER_ID', ''),
+    AT_SANDBOX: str('AT_SANDBOX', 'false') === 'true',
+    TWILIO_ACCOUNT_SID: smsProvider === 'twilio' ? need('TWILIO_ACCOUNT_SID') : '',
+    TWILIO_AUTH_TOKEN: smsProvider === 'twilio' ? need('TWILIO_AUTH_TOKEN') : '',
+    TWILIO_FROM: smsProvider === 'twilio' ? need('TWILIO_FROM') : '',
+    SMS_DAILY_ALERT_AT: count('SMS_DAILY_ALERT_AT', '1000'),
+    SMS_DAILY_CAP: count('SMS_DAILY_CAP', '0'),
+    SMS_UNIT_COST: unitCost,
+    SMS_COST_CURRENCY: str('SMS_COST_CURRENCY', 'USD'),
+    SMS_ALERT_WEBHOOK_URL: webhook,
   };
 
   // Documents inside the public folder would be served to anyone.
@@ -72,6 +123,6 @@ export function validateEnv(raw: Record<string, unknown>): Env {
 function parseTrustProxy(value: string): boolean | number | string {
   if (value === 'true') return true;
   if (value === 'false') return false;
-  if (/^d+$/.test(value)) return Number(value);
+  if (/^\d+$/.test(value)) return Number(value);
   return value;
 }

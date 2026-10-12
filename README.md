@@ -28,7 +28,7 @@ npm run start:dev             # http://localhost:4000/api
 
 ### Sign in as the demo seller
 
-Sign-in is by phone number with a one-time code. No SMS provider is connected yet, so the code is printed in the server log. With `OTP_DEV_ECHO=true` the response also includes it as `devCode`.
+Sign-in is by phone number with a one-time code, texted through `SMS_PROVIDER` (`africastalking` or `twilio`). In development the default, `log`, prints the code in the server log instead, and with `OTP_DEV_ECHO=true` the response also includes it as `devCode`. See `.env.example` for each provider's settings and the spend watch (`SMS_DAILY_ALERT_AT`, `SMS_DAILY_CAP`, `SMS_UNIT_COST`).
 
 ```bash
 curl -s -X POST localhost:4000/api/auth/otp/request -H "content-type: application/json" -d '{"phone":"+234 802 314 8890"}'
@@ -96,7 +96,7 @@ Each feature is a single `*.module.ts` holding its DTOs, service, controller and
 
 | Area | Today | To do |
 | --- | --- | --- |
-| SMS | Codes go to the server log. | Send them through an SMS or WhatsApp provider in `OtpService.issue` (`src/auth/otp.service.ts`). |
+| SMS | Africa's Talking or Twilio (`src/sms/senders.ts`), with a daily count, an admin alert and an optional hard cap | Send a test text from staging first: the request shapes follow each provider's public API but haven't been run against a live account here. WhatsApp delivery would be another `SmsSender`. |
 | Database | SQLite file | Use Postgres. See below. |
 | File storage | Local disk (`UPLOAD_DIR`) | Use object storage such as S3 or Supabase Storage. Only the upload handler in `src/uploads/uploads.module.ts` changes, because records store URLs. |
 | Sessions | One 7-day access token; signing out only deletes the cookie | Refresh tokens, and server-side revocation (a token version on the user) for sign-out-everywhere. |

@@ -5,18 +5,26 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import type { OtpPurpose } from '../generated/prisma/enums.js';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { SmsService } from '../sms/sms.module.js';
+import { maskPhone } from '../sms/senders.js';
 
 const CODE_TTL_SECONDS = 5 * 60;
 const MAX_ATTEMPTS = 5;
 const RESEND_COOLDOWN_SECONDS = 30;
 const MAX_CODES_PER_HOUR = 5;
 
+/** Short, says who it's from, and warns against passing it on (the commonest takeover trick). */
+export function otpText(purpose: OtpPurpose, code: string): string {
+  const what = purpose === 'CONFIRM_WHATSAPP' ? 'code to confirm this number for your shop' : 'sign-in code';
+  return `${code} is your Sokoni ${what}. It expires in 5 minutes. Never share it: Sokoni will never ask you for it.`;
+}
+
 /**
  * One-time codes for login and phone verification. Codes are HMAC'd with
  * the JWT secret before storage, expire after 5 minutes, allow 5 attempts,
- * and are single-use. Delivery is pluggable: with no SMS provider configured
- * the code is written to the server log (and, in development only, echoed
- * back in the API response when OTP_DEV_ECHO=true).
+ * and are single-use. They go out by text through SmsService (SMS_PROVIDER);
+ * with the `log` provider (development) the code is written to the server
+ * log instead, and echoed back in the API response when OTP_DEV_ECHO=true.
  */
 @Injectable()
 export class OtpService {
@@ -25,6 +33,7 @@ export class OtpService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService<Env, true>,
+    private readonly sms: SmsService,
   ) {}
 
   private hash(code: string) {
@@ -44,12 +53,20 @@ export class OtpService {
     if (lastHour >= MAX_CODES_PER_HOUR) throw new TooManyRequestsException('Too many codes for this number. Try again in an hour.');
 
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-    await this.prisma.otpCode.create({
+    const row = await this.prisma.otpCode.create({
       data: { phone, purpose, codeHash: this.hash(code), expiresAt: new Date(Date.now() + CODE_TTL_SECONDS * 1000) },
     });
 
-    // No SMS provider is wired up yet; the log is the delivery channel.
-    this.logger.log(`${purpose} code for ${phone}: ${code}`);
+    try {
+      await this.sms.send(phone, otpText(purpose, code));
+    } catch (error) {
+      // Not delivered: drop it, so the resend cooldown doesn't hold up a retry.
+      await this.prisma.otpCode.delete({ where: { id: row.id } });
+      throw error;
+    }
+    // A real provider means codes must stay out of the logs.
+    if (this.sms.delivers) this.logger.log(`${purpose} code sent to ${maskPhone(phone)}`);
+    else this.logger.log(`${purpose} code for ${phone}: ${code}`);
     return {
       expiresInSeconds: CODE_TTL_SECONDS,
       devCode: this.config.get('OTP_DEV_ECHO', { infer: true }) ? code : undefined,

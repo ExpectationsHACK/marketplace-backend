@@ -47,6 +47,7 @@ Sokoni is two applications. The web app has its own `SYSTEM.md`, written from th
 | `trust` | Computes trust scores from verification, age, reviews, reply speed and takedowns (global) |
 | `moderation` | The report queue, takedowns and restores, and the audit log (global) |
 | `alerts` | Saved searches and notifications: new matches and price drops (global) |
+| `sms` | `SmsService`: sending through the configured provider, the daily count, the admin alert and cap; `GET /admin/sms/usage` (global) |
 | `realtime` | `RealtimeService` and `GET /me/events`: server-sent events telling a user a chat or their notifications changed (global, in-process) |
 
 **Data model, in brief:**
@@ -63,7 +64,7 @@ Listing expiry is computed from `expiresAt`, and moderator takedowns are recorde
 
 ## Identity and sessions
 
-1. The phone number is the identity. `POST /auth/otp/request` creates a 6-digit code and delivers it. Today that means the server log, plus the response in development only. The code expires in 5 minutes; a number can get one every 30 seconds and 5 an hour.
+1. The phone number is the identity. `POST /auth/otp/request` creates a 6-digit code and texts it through `SmsService` (`SMS_PROVIDER`). In development the `log` provider writes it to the server log, plus the response when `OTP_DEV_ECHO=true`. With a real provider, codes never appear in logs. The code expires in 5 minutes; a number can get one every 30 seconds and 5 an hour.
 2. `POST /auth/otp/verify` checks the code (5 tries), creates the account on first sign-in (a name is required), and marks the phone verified. It returns a 7-day HS256 JWT holding `sub` and `role`.
 3. The web app stores that token in an httpOnly cookie. On every request the guard re-reads the user, so a deleted account or changed role applies at once. A token the API refuses is a 401 even on public routes; the web app then retries without it and clears the cookie.
 4. There are no refresh tokens and no server-side revocation yet. Signing out deletes the cookie, but a stolen token stays valid until it expires.
@@ -121,7 +122,7 @@ Before real users, all of these are required:
 3. **Secrets:** a long random `JWT_SECRET`, `OTP_DEV_ECHO=false`, `NODE_ENV=production`.
 4. **Postgres** instead of SQLite, with backups. See the README for the switch.
 5. **Object storage** for both upload folders; documents in a private bucket.
-6. **An SMS or WhatsApp provider** in `OtpService.issue`, with spend alerts, since toll fraud targets one-time-code endpoints.
+6. **An SMS provider:** `SMS_PROVIDER=africastalking` or `twilio` with its keys (the server won't start in production on `log`). Set `SMS_UNIT_COST`, a `SMS_DAILY_ALERT_AT` you'd want to hear about, and a `SMS_DAILY_CAP` well above a normal day, since toll fraud targets one-time-code endpoints.
 7. **A shared rate-limit store,** such as Redis, once there's more than one API process.
 
 **Observability today:**

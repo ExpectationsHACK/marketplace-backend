@@ -818,3 +818,20 @@ describe('live updates', () => {
     abort.abort();
   });
 });
+
+describe('SMS spend watch', () => {
+  it('counts the texts sent each day, for admins only', async () => {
+    const admin = await signIn('+254 700 000 001');
+    const user = await signIn('+256 790 000 090', 'SMS User');
+    const before = (await api().get('/api/admin/sms/usage').set(bearer(admin.token)).expect(200)).body;
+    expect(before).toMatchObject({ provider: 'log', alertAt: 1000, cap: 0, unitCost: null });
+    expect(before.days).toHaveLength(14);
+
+    await api().post('/api/auth/otp/request').send({ phone: '+256 790 000 091' }).expect(200);
+    const after = (await api().get('/api/admin/sms/usage').query({ days: 3 }).set(bearer(admin.token)).expect(200)).body;
+    expect(after.days).toHaveLength(3);
+    expect(after.days.at(-1).sent).toBe(before.days.at(-1).sent + 1);
+
+    await api().get('/api/admin/sms/usage').set(bearer(user.token)).expect(403);
+  });
+});

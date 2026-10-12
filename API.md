@@ -6,7 +6,7 @@ Every endpoint the Sokoni frontend needs, with its request and response. The exa
 - **Interactive docs:** `http://localhost:4000/api/docs` (Swagger UI); the OpenAPI JSON is at `/api/docs-json`. On by default in development, off in production unless `SWAGGER_ENABLED=true`.
 - **Uploaded photos** are served outside the prefix: `http://localhost:4000/uploads/<file>`. ID documents are never served there; see [Verification](#verification).
 
-There are 82 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
+There are 83 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
 
 ---
 
@@ -284,6 +284,7 @@ interface Page<T> {
 | POST | [`/admin/reports/:listingId/dismiss`](#post-adminreportslistingiddismiss) | 🛡 | Dismiss a listing's reports |
 | GET | [`/admin/listings/taken-down`](#get-adminlistingstaken-down) | 🛡 | Everything taken down |
 | GET | [`/admin/audit`](#get-adminaudit) | 🛡 | The moderation audit log |
+| GET | [`/admin/sms/usage`](#get-adminsmsusage) | 🛡 `ADMIN` | Texts sent per day, and estimated cost |
 | POST | [`/uploads`](#post-uploads) | 🔒 | Upload a photo |
 | GET | [`/health`](#get-health) | | Liveness and database check |
 
@@ -293,7 +294,7 @@ interface Page<T> {
 
 Sign-in is by phone number with a one-time code: there are no passwords. The same two calls sign in an existing account and create a new one.
 
-Codes are 6 digits, expire after 5 minutes, allow 5 attempts and work once. A new code can be requested every 30 seconds, and at most 5 times an hour for the same number. That cap is per number, not per IP, so it holds however many addresses a caller uses. No SMS provider is connected yet, so the server writes the code to its log. When `OTP_DEV_ECHO=true` (development only; the server refuses to start with it in production), the response also includes `devCode`.
+Codes are 6 digits, expire after 5 minutes, allow 5 attempts and work once. A new code can be requested every 30 seconds, and at most 5 times an hour for the same number. That cap is per number, not per IP, so it holds however many addresses a caller uses. The code goes out by text through `SMS_PROVIDER` (Africa's Talking or Twilio); with `log`, the development default, it's written to the server log instead, and when `OTP_DEV_ECHO=true` (development only; the server refuses to start with it in production) the response also includes `devCode`. **502** when the provider refuses the text (the code is discarded, so you can ask again straight away); **503** once the day's `SMS_DAILY_CAP` is reached.
 
 ### POST /auth/otp/request
 
@@ -1291,6 +1292,23 @@ Moderators always see the person's phone: it's what the documents are checked ag
 ```
 
 `action` is `TAKEDOWN`, `RESTORE`, `DISMISS_REPORTS`, `APPROVE_VERIFICATION` or `REJECT_VERIFICATION`; `targetType` is `listing` or `user`.
+
+### GET /admin/sms/usage
+
+🛡 Admins only (**403** for moderators). `?days=14` (1–90).
+
+```json
+{
+  "provider": "africastalking",
+  "alertAt": 1000,
+  "cap": 5000,
+  "unitCost": 0.03,
+  "currency": "USD",
+  "days": [{ "day": "2026-10-12", "sent": 412, "failed": 3, "estimatedCost": 12.36 }]
+}
+```
+
+The numbers above are an example, not real prices: `unitCost` is whatever `SMS_UNIT_COST` says (`null` when unset, and then `estimatedCost` is `null` too). The first time a day's texts pass `SMS_DAILY_ALERT_AT`, every admin gets a `SYSTEM` notification (and `SMS_ALERT_WEBHOOK_URL`, if set, gets a POST with `{ "text": … }`). At `SMS_DAILY_CAP`, codes stop until midnight UTC: the backstop against SMS pumping.
 
 ---
 
