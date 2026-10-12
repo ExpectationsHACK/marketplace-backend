@@ -26,6 +26,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { OtpService } from '../auth/otp.service.js';
 import { FileStore } from '../uploads/file-store.js';
 import { TrustService } from '../trust/trust.module.js';
+import { ModerationService } from '../moderation/moderation.module.js';
 import { singleFile } from '../uploads/uploads.module.js';
 
 export class ConfirmPhoneDto {
@@ -63,6 +64,7 @@ export class VerificationService {
     private readonly otp: OtpService,
     private readonly files: FileStore,
     private readonly trust: TrustService,
+    private readonly moderation: ModerationService,
   ) {}
 
   async status(user: AuthUser) {
@@ -163,7 +165,7 @@ export class VerificationService {
     return this.files.readPrivate(key);
   }
 
-  async decide(userId: string, approve: boolean, note?: string) {
+  async decide(actor: AuthUser, userId: string, approve: boolean, note?: string) {
     const v = await this.prisma.verification.findUnique({ where: { userId } });
     if (!v || v.status !== 'PENDING') throw new NotFoundException('No pending verification for this user');
     await this.prisma.$transaction([
@@ -175,6 +177,7 @@ export class VerificationService {
       // A verified owner's shop shows the verified badge too.
       this.prisma.storefront.updateMany({ where: { ownerId: userId }, data: { isVerified: approve } }),
     ]);
+    await this.moderation.record(actor, approve ? 'APPROVE_VERIFICATION' : 'REJECT_VERIFICATION', 'user', userId, note);
     await this.trust.refresh(userId);
     return { userId, status: approve ? 'APPROVED' : 'REJECTED' };
   }
@@ -271,14 +274,14 @@ export class AdminVerificationController {
 
   @Post(':userId/approve')
   @HttpCode(200)
-  approve(@Param('userId') userId: string, @Body() dto: ReviewVerificationDto) {
-    return this.verification.decide(userId, true, dto.note);
+  approve(@CurrentUser() actor: AuthUser, @Param('userId') userId: string, @Body() dto: ReviewVerificationDto) {
+    return this.verification.decide(actor, userId, true, dto.note);
   }
 
   @Post(':userId/reject')
   @HttpCode(200)
-  reject(@Param('userId') userId: string, @Body() dto: ReviewVerificationDto) {
-    return this.verification.decide(userId, false, dto.note);
+  reject(@CurrentUser() actor: AuthUser, @Param('userId') userId: string, @Body() dto: ReviewVerificationDto) {
+    return this.verification.decide(actor, userId, false, dto.note);
   }
 }
 

@@ -6,7 +6,7 @@ Every endpoint the Sokoni frontend needs, with its request and response. The exa
 - **Interactive docs:** `http://localhost:4000/api/docs` (Swagger UI); the OpenAPI JSON is at `/api/docs-json`. On by default in development, off in production unless `SWAGGER_ENABLED=true`.
 - **Uploaded photos** are served outside the prefix: `http://localhost:4000/uploads/<file>`. ID documents are never served there; see [Verification](#verification).
 
-There are 57 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
+There are 63 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
 
 ---
 
@@ -251,6 +251,12 @@ interface Page<T> {
 | GET | [`/admin/verifications/:userId/files/:kind`](#get-adminverificationsuseridfileskind) | 🛡 | Open a submitted ID or selfie |
 | POST | [`/admin/verifications/:userId/approve`](#post-adminverificationsuseridapprove) | 🛡 | Approve a verification |
 | POST | [`/admin/verifications/:userId/reject`](#post-adminverificationsuseridreject) | 🛡 | Reject a verification |
+| GET | [`/admin/reports`](#get-adminreports) | 🛡 | Reported listings, grouped |
+| POST | [`/admin/listings/:id/takedown`](#post-adminlistingsidtakedown) | 🛡 | Take a listing down |
+| POST | [`/admin/listings/:id/restore`](#post-adminlistingsidrestore) | 🛡 | Restore a taken-down listing |
+| POST | [`/admin/reports/:listingId/dismiss`](#post-adminreportslistingiddismiss) | 🛡 | Dismiss a listing's reports |
+| GET | [`/admin/listings/taken-down`](#get-adminlistingstaken-down) | 🛡 | Everything taken down |
+| GET | [`/admin/audit`](#get-adminaudit) | 🛡 | The moderation audit log |
 | POST | [`/uploads`](#post-uploads) | 🔒 | Upload a photo |
 | GET | [`/health`](#get-health) | | Liveness and database check |
 
@@ -1074,6 +1080,71 @@ Moderators always see the person's phone: it's what the documents are checked ag
 
 ---
 
+## Moderation
+
+🛡 Staff only (`MODERATOR` or `ADMIN`). The web app's console is at `/admin`. Every decision is written to an append-only audit log with who made it: takedowns, restores, dismissals, and verification approvals and rejections.
+
+### GET /admin/reports
+
+`?status=OPEN|ACTIONED|DISMISSED` (default `OPEN`). Reports grouped by listing, most-reported first; among equals, the longest-waiting first.
+
+**200**
+
+```json
+[
+  {
+    "listing": { "id": "l7", "title": "Toyota Vitz 2015, clean title", "…": "Listing" },
+    "reportCount": 2,
+    "reasons": [{ "reason": "scam", "count": 2 }],
+    "reports": [
+      { "id": "…", "reason": "scam", "details": "Asked me to pay a holding fee before viewing.", "createdAt": "…", "reporter": { "id": "u5", "name": "Grace Achieng", "…": "SellerSummary" } }
+    ],
+    "firstReportedAt": "2026-09-20T10:00:00.000Z"
+  }
+]
+```
+
+### POST /admin/listings/:id/takedown
+
+`{ "note": "Holding-fee scam pattern" }` (optional, at most 500 characters, for the log). Removes the listing and sets `takenDownAt`. Its open reports become `ACTIONED`, and the seller loses 10 trust points and can't edit or relist it. **200** `Listing`.
+
+### POST /admin/listings/:id/restore
+
+`{ "note": "…" }` optional. Puts the listing back live and gives back the trust it cost. **200** `Listing`.
+
+### POST /admin/reports/:listingId/dismiss
+
+`{ "note": "…" }` optional. Marks the listing's open reports `DISMISSED`. **200** `{ "listingId": "l7", "dismissed": 2 }`. **404** if there are no open reports.
+
+### GET /admin/listings/taken-down
+
+**200** `Listing[]`: everything currently taken down by a moderator, most recent first.
+
+### GET /admin/audit
+
+`?limit=` 1–200, default 50. Newest first.
+
+**200**
+
+```json
+[
+  {
+    "id": "…",
+    "action": "TAKEDOWN",
+    "targetType": "listing",
+    "targetId": "l7",
+    "targetLabel": "Toyota Vitz 2015, clean title",
+    "note": "Holding-fee scam pattern",
+    "createdAt": "…",
+    "actor": { "id": "staff1", "name": "Sokoni Trust Team", "…": "SellerSummary" }
+  }
+]
+```
+
+`action` is `TAKEDOWN`, `RESTORE`, `DISMISS_REPORTS`, `APPROVE_VERIFICATION` or `REJECT_VERIFICATION`; `targetType` is `listing` or `user`.
+
+---
+
 ## Uploads and health
 
 ### POST /uploads
@@ -1131,10 +1202,10 @@ A few more details:
 | `GET /me/dashboard`, `GET /me/listings` | The seller hub, and the sidebar's "My ads" |
 | `PUT` and `DELETE /me/saved/:id`, `PUT` and `DELETE /me/following/:id`, `POST /me/recent` | `lib/session.tsx` (save, follow, recently viewed) |
 | `/conversations` and its children | `lib/chat-store.ts`, behind the chat bar, chat panel and Messages inbox. There's no push channel yet, so what's on screen polls while the tab is visible: the list every 20s, an open thread every 8s. |
+| `/admin/*` | The moderation console, `app/admin/*` |
 | `/me/verification/*` | `app/verify/verify-wizard.tsx`, `lib/image.ts` (`uploadVerificationFile`) |
 
 Not used by the web app yet:
 
 - `DELETE /products/:id` and `POST /users/:id/reviews`, which have no controls yet.
 - `GET /me/saved` and `GET /me/following`, because the library covers them.
-- The `/admin` moderation endpoints, which have no screens yet.

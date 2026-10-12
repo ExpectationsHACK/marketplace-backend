@@ -87,17 +87,18 @@ model User {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  storefront      Storefront?
-  listings        Listing[]
-  reviewsGiven    Review[]                  @relation("ReviewFrom")
-  reviewsReceived Review[]                  @relation("ReviewTo")
-  participations  ConversationParticipant[]
-  messages        Message[]
-  saved           SavedListing[]
-  follows         Follow[]
-  recentViews     RecentView[]
-  verification    Verification?
-  reports         Report[]
+  storefront        Storefront?
+  listings          Listing[]
+  reviewsGiven      Review[]                  @relation("ReviewFrom")
+  reviewsReceived   Review[]                  @relation("ReviewTo")
+  participations    ConversationParticipant[]
+  moderationActions ModerationAction[]        @relation("ModerationActor")
+  messages          Message[]
+  saved             SavedListing[]
+  follows           Follow[]
+  recentViews       RecentView[]
+  verification      Verification?
+  reports           Report[]
 }
 
 model Storefront {
@@ -277,18 +278,18 @@ model RecentView {
 }
 
 model Verification {
-  id              String             @id @default(cuid())
-  userId          String             @unique
-  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  status          VerificationStatus @default(NOT_STARTED)
+  id            String             @id @default(cuid())
+  userId        String             @unique
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status        VerificationStatus @default(NOT_STARTED)
   /// Private storage keys (PRIVATE_UPLOAD_DIR), never public URLs; moderators stream them through the API.
-  idDocumentKey   String?
-  selfieKey       String?
-  submittedAt     DateTime?
-  reviewedAt      DateTime?
-  reviewNote      String?
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
+  idDocumentKey String?
+  selfieKey     String?
+  submittedAt   DateTime?
+  reviewedAt    DateTime?
+  reviewNote    String?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
 }
 
 model OtpCode {
@@ -306,14 +307,47 @@ model OtpCode {
 }
 
 model Report {
-  id         String   @id @default(cuid())
+  id         String       @id @default(cuid())
   listingId  String
-  listing    Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  listing    Listing      @relation(fields: [listingId], references: [id], onDelete: Cascade)
   reporterId String
-  reporter   User     @relation(fields: [reporterId], references: [id], onDelete: Cascade)
+  reporter   User         @relation(fields: [reporterId], references: [id], onDelete: Cascade)
   reason     String
   details    String?
-  createdAt  DateTime @default(now())
+  /// OPEN until a moderator takes the listing down (ACTIONED) or dismisses the reports.
+  status     ReportStatus @default(OPEN)
+  resolvedAt DateTime?
+  createdAt  DateTime     @default(now())
 
   @@unique([listingId, reporterId])
+  @@index([status])
+}
+
+enum ReportStatus {
+  OPEN
+  ACTIONED
+  DISMISSED
+}
+
+enum ModerationActionType {
+  TAKEDOWN
+  RESTORE
+  DISMISS_REPORTS
+  APPROVE_VERIFICATION
+  REJECT_VERIFICATION
+}
+
+/// Every moderator decision, for accountability. Append-only.
+model ModerationAction {
+  id         String               @id @default(cuid())
+  actorId    String
+  actor      User                 @relation("ModerationActor", fields: [actorId], references: [id], onDelete: Cascade)
+  action     ModerationActionType
+  /// "listing" or "user"
+  targetType String
+  targetId   String
+  note       String?
+  createdAt  DateTime             @default(now())
+
+  @@index([createdAt])
 }

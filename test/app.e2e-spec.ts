@@ -475,3 +475,53 @@ describe('trust', () => {
     expect((await profile()).trustScore).toBe(50);
   });
 });
+
+describe('moderation console', () => {
+  it('queues reports by listing, acts on them, and keeps an audit log', async () => {
+    const seller = await signIn('+256 790 000 020', 'Console Seller');
+    const r1 = await signIn('+256 790 000 021', 'Reporter One');
+    const r2 = await signIn('+256 790 000 022', 'Reporter Two');
+    const mod = await signIn('+256 790 000 004', 'Test Moderator');
+    await prisma.user.update({ where: { id: mod.user.id }, data: { role: 'MODERATOR' } });
+
+    const make = async (title: string) =>
+      (
+        await api()
+          .post('/api/listings')
+          .set(bearer(seller.token))
+          .send({ category: 'FOR_SALE', title, description: 'Pay a deposit to reserve it.', currency: 'UGX', city: 'Kampala' })
+          .expect(201)
+      ).body.id as string;
+    const scam = await make('Console scam listing');
+    const fine = await make('Console fine listing');
+
+    await api().post(`/api/listings/${scam}/reports`).set(bearer(r1.token)).send({ reason: 'scam' }).expect(201);
+    await api().post(`/api/listings/${scam}/reports`).set(bearer(r2.token)).send({ reason: 'scam', details: 'Asked for a deposit' }).expect(201);
+    await api().post(`/api/listings/${fine}/reports`).set(bearer(r1.token)).send({ reason: 'duplicate' }).expect(201);
+
+    // Staff only.
+    await api().get('/api/admin/reports').set(bearer(r1.token)).expect(403);
+
+    const queue = (await api().get('/api/admin/reports').set(bearer(mod.token)).expect(200)).body;
+    const mine = queue.filter((q: { listing: { id: string } }) => [scam, fine].includes(q.listing.id));
+    expect(mine.map((q: { listing: { id: string } }) => q.listing.id)).toEqual([scam, fine]);
+    expect(mine[0]).toMatchObject({ reportCount: 2, reasons: [{ reason: 'scam', count: 2 }] });
+
+    await api().post(`/api/admin/listings/${scam}/takedown`).set(bearer(mod.token)).send({ note: 'Deposit scam' }).expect(200);
+    await api().post(`/api/admin/reports/${fine}/dismiss`).set(bearer(mod.token)).send({}).expect(200);
+    await api().post(`/api/admin/reports/${fine}/dismiss`).set(bearer(mod.token)).send({}).expect(404);
+
+    const open = (await api().get('/api/admin/reports').set(bearer(mod.token)).expect(200)).body;
+    expect(open.some((q: { listing: { id: string } }) => [scam, fine].includes(q.listing.id))).toBe(false);
+    const actioned = (await api().get('/api/admin/reports').query({ status: 'ACTIONED' }).set(bearer(mod.token)).expect(200)).body;
+    expect(actioned.find((q: { listing: { id: string } }) => q.listing.id === scam)).toMatchObject({ reportCount: 2 });
+
+    const down = (await api().get('/api/admin/listings/taken-down').set(bearer(mod.token)).expect(200)).body;
+    expect(down.map((l: { id: string }) => l.id)).toContain(scam);
+    await api().post(`/api/admin/listings/${scam}/restore`).set(bearer(mod.token)).send({ note: 'Seller proved stock' }).expect(200);
+
+    const audit = (await api().get('/api/admin/audit').set(bearer(mod.token)).expect(200)).body;
+    expect(audit.slice(0, 3).map((a: { action: string }) => a.action)).toEqual(['RESTORE', 'DISMISS_REPORTS', 'TAKEDOWN']);
+    expect(audit[2]).toMatchObject({ targetId: scam, targetLabel: 'Console scam listing', note: 'Deposit scam', actor: { id: mod.user.id } });
+  });
+});

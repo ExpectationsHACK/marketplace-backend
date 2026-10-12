@@ -75,6 +75,7 @@ const prisma = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: proces
 async function main() {
   // Children first.
   await prisma.$transaction([
+    prisma.moderationAction.deleteMany(),
     prisma.report.deleteMany(),
     prisma.otpCode.deleteMany(),
     prisma.verification.deleteMany(),
@@ -205,6 +206,18 @@ async function main() {
     data: [
       { userId: 'u1', storefrontId: 's2', createdAt: new Date('2026-07-02T09:00:00Z') },
       { userId: 'u1', storefrontId: 's3', createdAt: new Date('2026-06-11T12:00:00Z') },
+    ],
+  });
+
+  // A fictional staff account, so the moderation console has someone to sign in as,
+  // and something to review: two open reports on one listing.
+  await prisma.user.create({
+    data: { id: 'staff1', name: 'Sokoni Trust Team', phone: normalizePhone('+234 800 000 0001'), phoneVerified: true, role: 'ADMIN', createdAt: new Date('2020-01-01') },
+  });
+  await prisma.report.createMany({
+    data: [
+      { listingId: 'l7', reporterId: 'u5', reason: 'scam', details: 'Asked me to pay a holding fee before viewing.', createdAt: new Date('2026-09-20T10:00:00Z') },
+      { listingId: 'l7', reporterId: 'u3', reason: 'scam', createdAt: new Date('2026-09-21T15:30:00Z') },
     ],
   });
 

@@ -39,7 +39,7 @@ curl -s -X POST localhost:4000/api/auth/otp/verify -H "content-type: application
 
 `+234 802 314 8890` is Amara (`u1`), the frontend's signed-in demo user, who has a shop, listings and chats. Any other number creates a new account when you send a `name` along with the code.
 
-The seed has no admin. To review ID verifications, open `npx prisma studio` and set a user's `role` to `ADMIN` or `MODERATOR`, then sign in again.
+The seed includes a fictional staff account, **Sokoni Trust Team** (`+234 800 000 0001`, role `ADMIN`), and two open reports, so the web app's moderation console (`/admin`) has something to review. To make anyone else staff, set their `role` with `npx prisma studio`.
 
 ## Scripts
 
@@ -106,7 +106,6 @@ Each feature is a single `*.module.ts` holding its DTOs, service, controller and
 | Custom domains | Saved as `PENDING` | Check DNS and issue SSL certificates, then set `VERIFIED`. |
 | Plans | `plan` is stored and shown | Billing. No prices or limits have been decided, so none are enforced. |
 | Live chat | The web app polls for new messages while a chat is on screen | Push them over WebSockets or server-sent events. |
-| Moderation screens | Verification review exists only as `/admin` endpoints | An admin page in the web app. |
 
 ### Moving to Postgres
 

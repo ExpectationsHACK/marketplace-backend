@@ -42,7 +42,7 @@ import { IMAGE_URL_PATTERN, PageQueryDto, pageArgs } from '../common/dto.js';
 import { isUniqueViolation } from '../common/errors.js';
 import { listingInclude, liveListingWhere, toListing, type ListingDto, type Page } from '../common/mappers.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { TrustService } from '../trust/trust.module.js';
+import { ModerationService } from '../moderation/moderation.module.js';
 
 const LISTING_TTL_DAYS = 30;
 const toBool = ({ value }: { value: unknown }) => (value === 'true' || value === true ? true : value === 'false' || value === false ? false : value);
@@ -219,7 +219,7 @@ export function listingTextWhere(tokens: string[]): Prisma.ListingWhereInput[] {
 export class ListingsService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly trust: TrustService,
+    private readonly moderation: ModerationService,
   ) {}
 
   async list(q: ListingQueryDto): Promise<Page<ListingDto>> {
@@ -320,20 +320,11 @@ export class ListingsService {
     const { images, ...fields } = dto;
     if (role === 'moderator') {
       // DTO instances carry every declared field (undefined when not sent), so test values, not keys.
-      if (Object.entries(dto).some(([k, v]) => k !== 'status' && v !== undefined) || !dto.status) {
-        throw new ForbiddenException('Moderators can only take a listing down or restore it (status)');
+      if (Object.entries(dto).some(([k, v]) => k !== 'status' && v !== undefined) || (dto.status !== 'REMOVED' && dto.status !== 'ACTIVE')) {
+        throw new ForbiddenException('Moderators can only take a listing down (REMOVED) or restore it (ACTIVE)');
       }
-      const row = await this.prisma.listing.update({
-        where: { id },
-        data:
-          dto.status === 'REMOVED'
-            ? { status: 'REMOVED', takenDownAt: new Date() }
-            : { status: dto.status, takenDownAt: null },
-        include: listingInclude,
-      });
-      // Takedowns cost the seller trust; a restore gives it back.
-      await this.trust.refresh(row.sellerId);
-      return toListing((await this.prisma.listing.findUniqueOrThrow({ where: { id }, include: listingInclude })));
+      // The same audited path as the moderation console.
+      return dto.status === 'REMOVED' ? this.moderation.takedown(user, id) : this.moderation.restore(user, id);
     }
     const row = await this.prisma.listing.update({
       where: { id },
