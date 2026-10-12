@@ -568,7 +568,7 @@ Any subset of the create fields, plus:
 
 | Field | Rule |
 | --- | --- |
-| `logoUrl`, `coverUrl` | Paths from [`POST /uploads`](#post-uploads) |
+| `logoUrl`, `coverUrl` | Paths from [`POST /uploads`](#post-uploads). Send `null` to remove one; the shop falls back to its generated monogram and banner. |
 | `whatsappNumber` | Only the current number or your own sign-in number. Anything else is a **400** with `code: "WHATSAPP_NEEDS_CONFIRMATION"`: use the [confirmation flow](#post-storefrontsidwhatsapprequest). |
 | `customDomain` | A hostname like `kwamesneaks.com`. It is saved with `domainStatus: "PENDING"`; DNS and SSL checking isn't built yet, so it never becomes `VERIFIED` on its own. Send `""` or `null` to remove it (status `NONE`). **409** if another shop has reserved it. |
 

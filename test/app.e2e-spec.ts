@@ -731,3 +731,17 @@ describe('offers', () => {
     await offer(plain.id, stranger.token, 1000).expect(400);
   });
 });
+
+describe('shop images', () => {
+  it('sets and clears the logo and cover', async () => {
+    const seller = await signIn('+256 790 000 060', 'Logo Seller');
+    const shop = (await api().post('/api/storefronts').set(bearer(seller.token)).send({ name: 'Logo Test Shop', whatsappNumber: '+256 790 000 060', category: 'General', city: 'Kampala' }).expect(201)).body;
+    const patch = (body: object) => api().patch(`/api/storefronts/${shop.id}`).set(bearer(seller.token)).send(body);
+
+    await patch({ logoUrl: 'https://tracker.example/pixel.gif' }).expect(400);
+    expect((await patch({ logoUrl: PHOTO, coverUrl: PHOTO }).expect(200)).body).toMatchObject({ logoUrl: PHOTO, coverUrl: PHOTO });
+    const cleared = (await patch({ logoUrl: null }).expect(200)).body;
+    expect(cleared.logoUrl).toBeUndefined();
+    expect(cleared.coverUrl).toBe(PHOTO);
+  });
+});

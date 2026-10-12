@@ -135,13 +135,17 @@ export class UpdateStorefrontDto {
   @Length(2, 80)
   city?: string;
 
+/** A path from POST /uploads; null removes it (the shop falls back to generated art). */
   @IsOptional()
-  @Matches(IMAGE_URL_PATTERN)
-  logoUrl?: string;
+  @ValidateIf((_, v) => v !== null)
+  @Matches(IMAGE_URL_PATTERN, { message: 'The logo must be a path returned by POST /uploads' })
+  logoUrl?: string | null;
 
+  /** A path from POST /uploads; null removes it. */
   @IsOptional()
-  @Matches(IMAGE_URL_PATTERN)
-  coverUrl?: string;
+  @ValidateIf((_, v) => v !== null)
+  @Matches(IMAGE_URL_PATTERN, { message: 'The cover must be a path returned by POST /uploads' })
+  coverUrl?: string | null;
 
   /** e.g. "kwamesneaks.com". Empty string or null removes it. Saved as PENDING until DNS is verified. */
   @IsOptional()
