@@ -30,6 +30,8 @@ import {
   type SellerSummary,
 } from '../common/mappers.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { TrustService } from '../trust/trust.module.js';
+import type { TrustFactor } from '../trust/trust.js';
 
 export class CreateReviewDto {
   @Type(() => Number)
@@ -58,11 +60,16 @@ export interface ReviewDto {
 export interface ProfileDto extends PublicUser {
   rating: number;
   reviewCount: number;
+  /** Why the trust score is what it is: every factor, with its points. They add up to trustScore (clamped 0–100). */
+  trustFactors: TrustFactor[];
 }
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly trust: TrustService,
+  ) {}
 
   private async exists(id: string) {
     const found = await this.prisma.user.count({ where: { id } });
@@ -72,14 +79,16 @@ export class UsersService {
   async profile(id: string): Promise<ProfileDto> {
     const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) throw new NotFoundException('User not found');
-    const [agg, sellers] = await Promise.all([
+    const [agg, sellers, trust] = await Promise.all([
       this.prisma.review.aggregate({ where: { toUserId: id }, _avg: { rating: true }, _count: true }),
       sellerIdsAmong(this.prisma, [id]),
+      this.trust.explain(id),
     ]);
     return {
       ...toPublicUser(user, sellers.has(id)),
       rating: Math.round((agg._avg.rating ?? 0) * 10) / 10,
       reviewCount: agg._count,
+      trustFactors: trust.factors,
     };
   }
 
@@ -128,6 +137,7 @@ export class UsersService {
       if (isUniqueViolation(error)) throw new ConflictException('You have already reviewed this seller');
       throw error;
     }
+    await this.trust.refresh(toUserId);
     return (await this.reviews(toUserId)).find((r) => r.fromUserId === author.id)!;
   }
 }

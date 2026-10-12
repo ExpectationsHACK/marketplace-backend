@@ -25,6 +25,7 @@ import { toPublicUser } from '../common/mappers.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { OtpService } from '../auth/otp.service.js';
 import { FileStore } from '../uploads/file-store.js';
+import { TrustService } from '../trust/trust.module.js';
 import { singleFile } from '../uploads/uploads.module.js';
 
 export class ConfirmPhoneDto {
@@ -61,6 +62,7 @@ export class VerificationService {
     private readonly prisma: PrismaService,
     private readonly otp: OtpService,
     private readonly files: FileStore,
+    private readonly trust: TrustService,
   ) {}
 
   async status(user: AuthUser) {
@@ -89,6 +91,7 @@ export class VerificationService {
     const { phone } = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { phone: true } });
     await this.otp.consume(phone, 'VERIFY_PHONE', code);
     await this.prisma.user.update({ where: { id: user.id }, data: { phoneVerified: true } });
+    await this.trust.refresh(user.id);
     return this.status(user);
   }
 
@@ -172,6 +175,7 @@ export class VerificationService {
       // A verified owner's shop shows the verified badge too.
       this.prisma.storefront.updateMany({ where: { ownerId: userId }, data: { isVerified: approve } }),
     ]);
+    await this.trust.refresh(userId);
     return { userId, status: approve ? 'APPROVED' : 'REJECTED' };
   }
 }

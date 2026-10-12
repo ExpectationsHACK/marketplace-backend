@@ -8,6 +8,7 @@ import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import type { Category, ListingStatus, Plan, Role } from '../src/generated/prisma/enums.js';
 import { normalizePhone } from '../src/common/phone.js';
+import { recomputeAllTrust } from '../src/trust/trust.js';
 
 interface SeedData {
   users: {
@@ -101,9 +102,7 @@ async function main() {
         email: u.email,
         verified: u.verified,
         phoneVerified: true,
-        trustScore: u.trustScore,
         role: u.role,
-        responseTime: u.responseTime,
         createdAt: new Date(u.memberSince),
         verification: u.verified
           ? { create: { status: 'APPROVED', submittedAt: new Date(u.memberSince), reviewedAt: new Date(u.memberSince) } }
@@ -126,7 +125,6 @@ async function main() {
         isVerified: s.isVerified,
         plan: s.plan,
         followersCount: s.followers,
-        responseRate: s.responseRate,
       },
     });
   }
@@ -209,6 +207,9 @@ async function main() {
       { userId: 'u1', storefrontId: 's3', createdAt: new Date('2026-06-11T12:00:00Z') },
     ],
   });
+
+  // Trust is computed from what's in the data (verification, age, reviews, replies), not copied from it.
+  await recomputeAllTrust(prisma);
 
   const counts = await Promise.all([
     prisma.user.count(),

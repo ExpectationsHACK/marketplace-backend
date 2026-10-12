@@ -270,7 +270,7 @@ describe('conversations', () => {
     expect(again.body.id).toBe(opened.body.id);
     // The buyer sees the seller's profile and is sent to her shop's WhatsApp line.
     expect(opened.body).toMatchObject({
-      withUser: { id: 'u1', responseTime: 'usually replies within an hour' },
+      withUser: { id: 'u1', name: 'Amara Chukwu' },
       whatsappNumber: '+2348023148890',
     });
     await api().post('/api/conversations').set(bearer(buyer.token)).send({ withUserId: buyer.user.id }).expect(400);
@@ -446,5 +446,32 @@ describe('security', () => {
     });
     const res = await api().post('/api/auth/otp/request').send({ phone: '+256 790 000 099' }).expect(429);
     expect(res.body.message).toMatch(/Too many codes for this number/);
+  });
+});
+
+
+describe('trust', () => {
+  it('scores from what happened, explains every point, and moves with events', async () => {
+    const seller = await signIn('+256 790 000 010', 'Trust Seller');
+    const profile = async () => (await api().get(`/api/users/${seller.user.id}`).expect(200)).body;
+    const sum = (p: { trustFactors: { points: number }[] }) => p.trustFactors.reduce((n, f) => n + f.points, 0);
+
+    let p = await profile();
+    expect(p.trustScore).toBe(50);
+    expect(sum(p)).toBe(50);
+
+    // A moderator takedown costs 10; restoring gives it back.
+    const created = await api()
+      .post('/api/listings')
+      .set(bearer(seller.token))
+      .send({ category: 'FOR_SALE', title: 'Trust test item', description: 'Something to take down.', currency: 'UGX', city: 'Kampala' })
+      .expect(201);
+    const mod = await signIn('+256 790 000 004', 'Test Moderator');
+    await api().patch(`/api/listings/${created.body.id}`).set(bearer(mod.token)).send({ status: 'REMOVED' }).expect(200);
+    p = await profile();
+    expect(p.trustScore).toBe(40);
+    expect(p.trustFactors.map((f: { label: string }) => f.label)).toContain('1 listing taken down by Sokoni');
+    await api().patch(`/api/listings/${created.body.id}`).set(bearer(mod.token)).send({ status: 'ACTIVE' }).expect(200);
+    expect((await profile()).trustScore).toBe(50);
   });
 });

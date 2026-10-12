@@ -94,7 +94,8 @@ export interface StorefrontDto {
   plan: StorefrontRow['plan'];
   productIds: string[];
   followers: number;
-  responseRate: number;
+  /** Percent of buyers' messages the owner answers within a day; absent until there are enough chats. */
+  responseRate?: number;
   customDomain?: string;
   domainStatus: StorefrontRow['domainStatus'];
 }
@@ -190,7 +191,7 @@ export function toStorefront(s: StorefrontRow): StorefrontDto {
     plan: s.plan,
     productIds: s.products.map((p) => p.id),
     followers: s.followersCount,
-    responseRate: s.responseRate,
+    responseRate: opt(s.responseRate),
     customDomain: opt(s.customDomain),
     domainStatus: s.domainStatus,
   };

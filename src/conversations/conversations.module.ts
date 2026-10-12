@@ -28,6 +28,7 @@ import {
   type PublicUser,
 } from '../common/mappers.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { TrustService } from '../trust/trust.module.js';
 
 export class OpenConversationDto {
   /** The other person (usually the seller). */
@@ -94,7 +95,10 @@ type ConversationRow = {
 
 @Injectable()
 export class ConversationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly trust: TrustService,
+  ) {}
 
   private summaryInclude() {
     return {
@@ -208,6 +212,9 @@ export class ConversationsService {
         data: { lastReadAt: now },
       }),
     ]);
+    // A reply moves the sender's reply speed; a new prompt moves the other person's.
+    const people = await this.prisma.conversationParticipant.findMany({ where: { conversationId: id }, select: { userId: true } });
+    void this.trust.refresh(...people.map((p) => p.userId));
     return toMessage(message);
   }
 

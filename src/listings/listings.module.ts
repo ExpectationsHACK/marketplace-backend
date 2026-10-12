@@ -42,6 +42,7 @@ import { IMAGE_URL_PATTERN, PageQueryDto, pageArgs } from '../common/dto.js';
 import { isUniqueViolation } from '../common/errors.js';
 import { listingInclude, liveListingWhere, toListing, type ListingDto, type Page } from '../common/mappers.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { TrustService } from '../trust/trust.module.js';
 
 const LISTING_TTL_DAYS = 30;
 const toBool = ({ value }: { value: unknown }) => (value === 'true' || value === true ? true : value === 'false' || value === false ? false : value);
@@ -216,7 +217,10 @@ export function listingTextWhere(tokens: string[]): Prisma.ListingWhereInput[] {
 
 @Injectable()
 export class ListingsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly trust: TrustService,
+  ) {}
 
   async list(q: ListingQueryDto): Promise<Page<ListingDto>> {
     const where: Prisma.ListingWhereInput = {
@@ -327,7 +331,9 @@ export class ListingsService {
             : { status: dto.status, takenDownAt: null },
         include: listingInclude,
       });
-      return toListing(row);
+      // Takedowns cost the seller trust; a restore gives it back.
+      await this.trust.refresh(row.sellerId);
+      return toListing((await this.prisma.listing.findUniqueOrThrow({ where: { id }, include: listingInclude })));
     }
     const row = await this.prisma.listing.update({
       where: { id },

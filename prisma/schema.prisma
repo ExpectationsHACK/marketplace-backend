@@ -79,10 +79,10 @@ model User {
   /// Identity verified (ID + selfie approved). Shown as the blue rosette.
   verified      Boolean  @default(false)
   phoneVerified Boolean  @default(false)
-  /// 0–100, shown as the trust ring.
+  /// 0–100, shown as the trust ring. Computed (src/trust/trust.ts), never written by its owner.
   trustScore    Int      @default(50)
   role          Role     @default(USER)
-  /// Free text such as "usually replies within an hour".
+  /// Computed from real replies, e.g. "usually replies within an hour"; null until there are enough.
   responseTime  String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -116,7 +116,8 @@ model Storefront {
   plan           Plan         @default(FREE)
   /// Denormalised so seed audiences and follow/unfollow stay O(1).
   followersCount Int          @default(0)
-  responseRate   Int          @default(0)
+  /// Percent of buyers' messages answered within a day (computed; null until there are enough).
+  responseRate   Int?
   customDomain   String?      @unique
   domainStatus   DomainStatus @default(NONE)
   createdAt      DateTime     @default(now())

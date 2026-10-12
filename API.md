@@ -132,7 +132,7 @@ interface Storefront {
   plan: "FREE" | "PRO" | "BUSINESS";
   productIds: string[]; // oldest first
   followers: number;
-  responseRate?: number; // percent
+  responseRate?: number; // percent of buyers' messages answered within a day; absent until there are enough chats
   customDomain?: string;
   domainStatus: "NONE" | "PENDING" | "VERIFIED";
 }
@@ -347,7 +347,7 @@ Classified ads. Public feeds only include **live** listings: those that are `ACT
       "status": "ACTIVE",
       "createdAt": "2026-09-01T00:00:00.000Z",
       "featured": true,
-      "seller": { "id": "u4", "name": "Tunde Bakare", "verified": true, "trustScore": 61 }
+      "seller": { "id": "u4", "name": "Tunde Bakare", "verified": true, "trustScore": 87 }
     }
   ],
   "total": 4,
@@ -607,17 +607,27 @@ Any subset of the create fields, plus:
 
 **200** `PublicUser` plus `rating` (the average, 0 when there are no reviews) and `reviewCount`. `phone` is included only if the person sells (a shop or a live listing).
 
+`trustFactors` explains the trust score: every factor with its points, summing to `trustScore` (clamped 0–100). Trust is computed from what happened on Sokoni: a 40-point base, +10 for a confirmed phone, +20 for an ID check, up to +10 for account age, ±10 from reviews (weighted until there are 10), up to +10 for answering buyers within a day, and −10 per listing the trust team took down (at most −30). It is recomputed after messages, reviews, verification decisions and takedowns, and daily for account age. `responseTime` is the median of real replies, and appears only once there are at least 3.
+
 ```json
 {
   "id": "u4",
   "name": "Tunde Bakare",
   "verified": true,
-  "trustScore": 61,
+  "trustScore": 87,
   "phone": "+2348105526671",
   "role": "USER",
   "memberSince": "2024-01-19T00:00:00.000Z",
   "rating": 3,
-  "reviewCount": 1
+  "reviewCount": 1,
+  "trustFactors": [
+    { "label": "Starting point for every account", "points": 40 },
+    { "label": "Phone number confirmed", "points": 10 },
+    { "label": "ID checked by Sokoni", "points": 20 },
+    { "label": "On Sokoni for over a year", "points": 10 },
+    { "label": "3.0★ from 1 review", "points": 0 },
+    { "label": "Answers 67% of messages within a day", "points": 7 }
+  ]
 }
 ```
 
@@ -779,7 +789,7 @@ The seller home: four stats and a to-do list.
       "type": "REPLY_NEEDED",
       "conversationId": "c2",
       "listingId": "l12",
-      "withUser": { "id": "u4", "name": "Tunde Bakare", "verified": true, "trustScore": 61 },
+      "withUser": { "id": "u4", "name": "Tunde Bakare", "verified": true, "trustScore": 87 },
       "lastMessage": { "id": "m5", "conversationId": "c2", "senderId": "u4", "body": "Yes, all 12 available. I can deliver to your Lagos shop this week.", "createdAt": "2026-09-06T12:20:00.000Z" }
     },
     { "type": "OUT_OF_STOCK", "productId": "p4", "title": "Adire Tie-Dye Wrapper Set" }
@@ -888,7 +898,7 @@ In-app chat about an item. The other option is WhatsApp, which the frontend link
     "id": "c2",
     "listingId": "l12",
     "listing": { "id": "l12", "title": "Handmade leather sandals (bulk lot of 12 pairs)", "price": 96000, "currency": "NGN", "…": "…" },
-    "withUser": { "id": "u4", "name": "Tunde Bakare", "verified": true, "trustScore": 61, "phone": "+2348105526671", "role": "USER", "memberSince": "2024-01-19T00:00:00.000Z" },
+    "withUser": { "id": "u4", "name": "Tunde Bakare", "verified": true, "trustScore": 87, "phone": "+2348105526671", "role": "USER", "memberSince": "2024-01-19T00:00:00.000Z" },
     "whatsappNumber": "+2348105526671",
     "lastMessage": {
       "id": "m5",
@@ -924,7 +934,7 @@ The listing must belong to one of you. A chat displays its listing as the subjec
   "id": "c2",
   "listingId": "l12",
   "listing": { "…": "Listing" },
-  "withUser": { "id": "u4", "name": "Tunde Bakare", "verified": true, "trustScore": 61 },
+  "withUser": { "id": "u4", "name": "Tunde Bakare", "verified": true, "trustScore": 87 },
   "lastMessage": { "id": "m5", "…": "…" },
   "lastMessageAt": "2026-09-06T12:20:00.000Z",
   "unread": true,
