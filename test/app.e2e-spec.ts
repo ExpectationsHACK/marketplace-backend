@@ -745,3 +745,49 @@ describe('shop images', () => {
     expect(cleared.coverUrl).toBe(PHOTO);
   });
 });
+
+describe('shop stats and bulk import', () => {
+  it('counts each visitor once a day, skips the owner, and shows the owner the numbers', async () => {
+    const seller = await signIn('+256 790 000 070', 'Stats Seller');
+    const visitor = await signIn('+256 790 000 071', 'Stats Visitor');
+    const shop = (await api().post('/api/storefronts').set(bearer(seller.token)).send({ name: 'Stats Test Shop', whatsappNumber: '+256 790 000 070', category: 'General', city: 'Kampala' }).expect(201)).body;
+    const event = (kind: string, token?: string) => {
+      const req = api().post(`/api/storefronts/${shop.id}/events`).send({ kind });
+      return token ? req.set(bearer(token)) : req;
+    };
+
+    await event('CLICK').expect(400);
+    await api().post('/api/storefronts/nope/events').send({ kind: 'VIEW' }).expect(404);
+    await event('VIEW', visitor.token).expect(204);
+    await event('VIEW', visitor.token).expect(204); // a reload: not counted again
+    await event('VIEW').expect(204); // someone signed out
+    await event('VIEW', seller.token).expect(204); // the owner: not counted
+    await event('WHATSAPP_TAP', visitor.token).expect(204);
+
+    await api().get(`/api/storefronts/${shop.id}/stats`).set(bearer(visitor.token)).expect(403);
+    const stats = (await api().get(`/api/storefronts/${shop.id}/stats`).query({ days: 7 }).set(bearer(seller.token)).expect(200)).body;
+    expect(stats.days).toHaveLength(7);
+    expect(stats.totals).toEqual({ views: 2, whatsappTaps: 1 });
+    expect(stats.days.at(-1)).toMatchObject({ day: new Date().toISOString().slice(0, 10), views: 2, whatsappTaps: 1 });
+    expect(stats.followers).toBe(0);
+  });
+
+  it('adds products in bulk, all or nothing', async () => {
+    const seller = await signIn('+256 790 000 070', 'Stats Seller');
+    const shop = (await api().get('/api/me/storefront').set(bearer(seller.token)).expect(200)).body;
+    const row = (i: number) => ({ title: `Bulk item ${i}`, price: 1000 + i, currency: 'UGX', category: 'General', description: 'Imported from a spreadsheet.' });
+    const bulk = (products: object[]) => api().post(`/api/storefronts/${shop.id}/products/bulk`).set(bearer(seller.token)).send({ products });
+
+    await bulk([]).expect(400);
+    await bulk([row(1), { ...row(2), price: -5 }]).expect(400);
+    await bulk(Array.from({ length: 101 }, (_, i) => row(i))).expect(400);
+    let catalog = (await api().get(`/api/storefronts/${shop.slug}/products`).expect(200)).body;
+    expect(catalog).toHaveLength(0);
+
+    expect((await bulk([row(1), row(2), row(3)]).expect(201)).body).toEqual({ created: 3 });
+    catalog = (await api().get(`/api/storefronts/${shop.slug}/products`).expect(200)).body;
+    expect(catalog.map((p: { title: string }) => p.title).sort()).toEqual(['Bulk item 1', 'Bulk item 2', 'Bulk item 3']);
+    const other = await signIn('+256 790 000 071', 'Stats Visitor');
+    await api().post(`/api/storefronts/${shop.id}/products/bulk`).set(bearer(other.token)).send({ products: [row(9)] }).expect(403);
+  });
+});

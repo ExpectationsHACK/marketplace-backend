@@ -130,8 +130,21 @@ model Storefront {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
-  products  Product[]
-  followers Follow[]
+  products   Product[]
+  followers  Follow[]
+  dailyStats ShopDailyStat[]
+}
+
+/// Per-shop daily counters for the seller's stats. Each visitor counts once a day per kind; owners' own visits are skipped.
+model ShopDailyStat {
+  storefrontId String
+  storefront   Storefront @relation(fields: [storefrontId], references: [id], onDelete: Cascade)
+  /// UTC date, YYYY-MM-DD.
+  day          String
+  views        Int        @default(0)
+  whatsappTaps Int        @default(0)
+
+  @@id([storefrontId, day])
 }
 
 model Product {

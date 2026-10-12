@@ -6,7 +6,7 @@ Every endpoint the Sokoni frontend needs, with its request and response. The exa
 - **Interactive docs:** `http://localhost:4000/api/docs` (Swagger UI); the OpenAPI JSON is at `/api/docs-json`. On by default in development, off in production unless `SWAGGER_ENABLED=true`.
 - **Uploaded photos** are served outside the prefix: `http://localhost:4000/uploads/<file>`. ID documents are never served there; see [Verification](#verification).
 
-There are 78 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
+There are 81 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
 
 ---
 
@@ -221,6 +221,9 @@ interface Page<T> {
 | POST | [`/storefronts/:id/whatsapp/request`](#post-storefrontsidwhatsapprequest) | 🔒 | Text a code to a new WhatsApp number |
 | POST | [`/storefronts/:id/whatsapp/confirm`](#post-storefrontsidwhatsappconfirm) | 🔒 | Confirm it and switch the shop to it |
 | POST | [`/storefronts/:id/products`](#post-storefrontsidproducts) | 🔒 | Add a product |
+| POST | [`/storefronts/:id/products/bulk`](#post-storefrontsidproductsbulk) | 🔒 | Add up to 100 products at once |
+| POST | [`/storefronts/:id/events`](#shop-stats) | | Count a shop view or WhatsApp tap |
+| GET | [`/storefronts/:id/stats`](#shop-stats) | 🔒 | The owner's views, taps and followers by day |
 | GET | [`/products/:id`](#get-productsid) | | One product |
 | PATCH | [`/products/:id`](#patch-productsid) | 🔒 | Edit a product or toggle stock |
 | DELETE | [`/products/:id`](#delete-productsid) | 🔒 | Delete a product |
@@ -611,6 +614,28 @@ Any subset of the create fields, plus:
 | `images` | optional, up to 8 upload URLs |
 
 **201** `Product`.
+
+### POST /storefronts/:id/products/bulk
+
+🔒 The owner. `{ "products": [ … ] }`: 1–100 products, each with the same fields and rules as [`POST /storefronts/:id/products`](#post-storefrontsidproducts). All or nothing: one invalid product is a **400** naming it (`products.3.price …`) and nothing is added, so fixing the file and sending it again can't create duplicates. **201** `{ "created": 3 }`. Limited to 5 imports a minute.
+
+The web app reads a CSV in the browser (columns `title`, `price`, `currency`, `category`, `description`, `in_stock`), shows which rows need fixing, and sends only the good ones.
+
+### Shop stats
+
+`POST /storefronts/:id/events` with `{ "kind": "VIEW" | "WHATSAPP_TAP" }` counts a shop-page view or a tap on one of its WhatsApp buttons. It's public (sign-in optional) and returns **204** even when nothing was counted: each visitor (signed-in user, else IP address) counts once a day per kind, and the owner's own visits never count. **404** for an unknown shop; 60 a minute per client.
+
+🔒 `GET /storefronts/:id/stats?days=30` (7–90) is for the owner only (**403** otherwise):
+
+```json
+{
+  "days": [{ "day": "2026-10-12", "views": 14, "whatsappTaps": 3 }],
+  "totals": { "views": 14, "whatsappTaps": 3 },
+  "followers": 4218
+}
+```
+
+`days` has one entry per UTC day, oldest first, with zeros for quiet days. IP addresses are only held in memory for the day's de-duplication and are never stored; a restart can only make a repeat visit count twice.
 
 ### GET /products/:id
 
@@ -1307,7 +1332,10 @@ A few more details:
 | `POST /listings/:id/reports` | `components/report-dialog.tsx` |
 | `GET /storefronts/:slug`, `GET /storefronts/:slug/products` | `app/s/[slug]/page.tsx`, the shop editor |
 | `POST /storefronts` | `app/onboarding/onboarding-wizard.tsx` |
-| `PATCH /storefronts/:id`, `PATCH /products/:id` | `app/dashboard/storefront/storefront-editor.tsx` |
+| `PATCH /storefronts/:id`, `PATCH /products/:id`, `DELETE /products/:id` | `app/dashboard/storefront/storefront-editor.tsx` |
+| `POST /storefronts/:id/products/bulk` | `app/dashboard/storefront/product-import.tsx`, `lib/product-import.ts` |
+| `GET /storefronts/:id/stats` | `app/dashboard/storefront/page.tsx` → `shop-stats.tsx` |
+| `POST /storefronts/:id/events` | `lib/shop-stats.ts`, from `components/storefront-view.tsx` |
 | `GET /users/:id` and its `/listings`, `/storefront` and `/reviews` | Profile, listing and shop pages |
 | `POST /users/:id/reviews`, `GET /users/:id/review-eligibility`, `PUT /reviews/:id/reply` | `components/review-form.tsx` on profiles |
 | `/me/saved-searches`, `/me/notifications*` | `components/alerts.tsx` (save search, bell), `app/notifications` |

@@ -16,9 +16,11 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -30,6 +32,7 @@ import {
   MaxLength,
   Min,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 import type { Prisma } from '../generated/prisma/client.js';
 import { CurrentUser, RequireAuth, type AuthUser } from '../common/auth.js';
@@ -185,6 +188,16 @@ export class CreateProductDto {
   @ArrayMaxSize(8)
   @Matches(IMAGE_URL_PATTERN, { each: true, message: 'Each image must be a path returned by POST /uploads' })
   images?: string[];
+}
+
+/** Bulk import: up to 100 products at once (a spreadsheet's worth). */
+export class BulkProductsDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => CreateProductDto)
+  products: CreateProductDto[];
 }
 
 export class UpdateProductDto {
@@ -412,6 +425,29 @@ export class StorefrontsService {
     return toProduct(row);
   }
 
+  /** All or nothing: one bad row and nothing is added, so a re-upload after fixing it can't double up. */
+  async addProducts(user: AuthUser, storefrontId: string, dto: BulkProductsDto): Promise<{ created: number }> {
+    await this.ownedShop(user, storefrontId);
+    await this.prisma.$transaction(
+      dto.products.map((p) =>
+        this.prisma.product.create({
+          data: {
+            storefrontId,
+            title: p.title.trim(),
+            price: p.price,
+            currency: p.currency,
+            category: p.category.trim(),
+            description: p.description.trim(),
+            inStock: p.inStock ?? true,
+            images: { create: (p.images ?? []).map((url, position) => ({ url, position })) },
+          },
+          select: { id: true },
+        }),
+      ),
+    );
+    return { created: dto.products.length };
+  }
+
   async getProduct(id: string): Promise<ProductDto> {
     const row = await this.prisma.product.findUnique({ where: { id }, include: productInclude });
     if (!row) throw new NotFoundException('Product not found');
@@ -508,6 +544,15 @@ export class StorefrontsController {
   @ApiBearerAuth()
   addProduct(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: CreateProductDto) {
     return this.shops.addProduct(user, id, dto);
+  }
+
+  /** Add up to 100 products in one go (the web app reads them from a CSV). */
+  @Post(':id/products/bulk')
+  @RequireAuth()
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  addProducts(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: BulkProductsDto) {
+    return this.shops.addProducts(user, id, dto);
   }
 }
 

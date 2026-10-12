@@ -18,6 +18,7 @@ import { UploadsModule } from './uploads/uploads.module.js';
 import { TrustModule } from './trust/trust.module.js';
 import { ModerationModule } from './moderation/moderation.module.js';
 import { AlertsModule } from './alerts/alerts.module.js';
+import { ShopStatsModule } from './storefronts/stats.module.js';
 
 @Module({
   imports: [
@@ -49,6 +50,7 @@ import { AlertsModule } from './alerts/alerts.module.js';
     TrustModule,
     ModerationModule,
     AlertsModule,
+    ShopStatsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
