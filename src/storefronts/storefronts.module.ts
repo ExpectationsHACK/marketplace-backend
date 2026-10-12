@@ -48,7 +48,7 @@ import {
 import { normalizePhone } from '../common/phone.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { OtpService } from '../auth/otp.service.js';
-import { tokenize } from '../listings/listings.module.js';
+import { tokenize } from '../common/text-search.js';
 
 const PHONE = /^\+?[\d\s()-]{9,20}$/;
 const HOSTNAME = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;

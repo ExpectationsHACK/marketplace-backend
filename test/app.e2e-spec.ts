@@ -610,3 +610,52 @@ describe('shop WhatsApp number', () => {
     expect(again.body.code).toBe('NO_CONFIRMATION_NEEDED');
   });
 });
+
+describe('alerts', () => {
+  it('notifies saved searches about new matches, and savers about price drops', async () => {
+    const buyer = await signIn('+256 790 000 050', 'Alert Buyer');
+    const seller = await signIn('+256 790 000 051', 'Alert Seller');
+    const inbox = async () => (await api().get('/api/me/notifications').set(bearer(buyer.token)).expect(200)).body;
+    const until = async (check: (n: { items: { kind: string; title: string; body: string; href: string }[]; unread: number }) => boolean) => {
+      for (let i = 0; i < 20; i++) {
+        const n = await inbox();
+        if (check(n)) return n;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return inbox();
+    };
+
+    await api().post('/api/me/saved-searches').set(bearer(buyer.token)).send({}).expect(400);
+    const saved = await api().post('/api/me/saved-searches').set(bearer(buyer.token)).send({ q: 'vespa', category: 'FOR_SALE', city: 'Kampala' }).expect(201);
+    expect(saved.body.label).toBe('“vespa” in For Sale, Kampala');
+    const again = await api().post('/api/me/saved-searches').set(bearer(buyer.token)).send({ q: 'vespa', category: 'FOR_SALE', city: 'Kampala' }).expect(201);
+    expect(again.body.id).toBe(saved.body.id);
+
+    const post = (title: string, city: string) =>
+      api()
+        .post('/api/listings')
+        .set(bearer(seller.token))
+        .send({ category: 'FOR_SALE', title, description: 'Runs well, papers in order.', price: 4_000_000, currency: 'UGX', city });
+    await post('Vespa scooter, red', 'Entebbe').expect(201); // wrong city: no alert
+    const match = (await post('Vespa scooter, blue', 'Kampala').expect(201)).body;
+
+    let n = await until((x) => x.items.length > 0);
+    expect(n.unread).toBe(1);
+    expect(n.items[0]).toMatchObject({ kind: 'NEW_MATCH', title: 'New for “vespa” in For Sale, Kampala', href: `/listing/${match.id}` });
+
+    // Price drop on something saved; a rise says nothing.
+    await api().put(`/api/me/saved/${match.id}`).set(bearer(buyer.token)).expect(204);
+    await api().patch(`/api/listings/${match.id}`).set(bearer(seller.token)).send({ price: 4_500_000 }).expect(200);
+    await api().patch(`/api/listings/${match.id}`).set(bearer(seller.token)).send({ price: 3_600_000 }).expect(200);
+    n = await until((x) => x.items.some((i) => i.kind === 'PRICE_DROP'));
+    expect(n.items.filter((i) => i.kind === 'PRICE_DROP')).toHaveLength(1);
+    expect(n.items[0]).toMatchObject({ kind: 'PRICE_DROP', body: 'Now UGX 3,600,000, was UGX 4,500,000.' });
+
+    expect((await api().get('/api/me/notifications/unread-count').set(bearer(buyer.token)).expect(200)).body).toEqual({ unread: 2 });
+    await api().post('/api/me/notifications/read').set(bearer(buyer.token)).send({}).expect(204);
+    expect((await inbox()).unread).toBe(0);
+
+    await api().delete(`/api/me/saved-searches/${saved.body.id}`).set(bearer(buyer.token)).expect(204);
+    await api().delete(`/api/me/saved-searches/${saved.body.id}`).set(bearer(buyer.token)).expect(404);
+  });
+});

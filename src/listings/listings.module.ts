@@ -37,12 +37,14 @@ import {
 import { Category } from '../generated/prisma/enums.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { CurrentUser, RequireAuth, type AuthUser } from '../common/auth.js';
-import { CATEGORY_META, CURRENCIES } from '../common/categories.js';
+import { CURRENCIES } from '../common/categories.js';
 import { IMAGE_URL_PATTERN, PageQueryDto, pageArgs } from '../common/dto.js';
 import { isUniqueViolation } from '../common/errors.js';
 import { listingInclude, liveListingWhere, toListing, type ListingDto, type Page } from '../common/mappers.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { listingTextWhere, tokenize } from '../common/text-search.js';
 import { ModerationService } from '../moderation/moderation.module.js';
+import { AlertsService } from '../alerts/alerts.module.js';
 
 const LISTING_TTL_DAYS = 30;
 const toBool = ({ value }: { value: unknown }) => (value === 'true' || value === true ? true : value === 'false' || value === false ? false : value);
@@ -194,32 +196,12 @@ export class ReportListingDto {
 
 // ------------------------------------------------------------------ service
 
-export function tokenize(q?: string): string[] {
-  return (q ?? '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
-}
-
-/** Every word must appear somewhere: title, description, place, category label or seller name. */
-export function listingTextWhere(tokens: string[]): Prisma.ListingWhereInput[] {
-  return tokens.map((t) => {
-    const cats = (Object.keys(CATEGORY_META) as Category[]).filter((c) => CATEGORY_META[c].label.toLowerCase().includes(t));
-    return {
-      OR: [
-        { title: { contains: t } },
-        { description: { contains: t } },
-        { city: { contains: t } },
-        { country: { contains: t } },
-        { seller: { name: { contains: t } } },
-        ...(cats.length ? [{ category: { in: cats } }] : []),
-      ],
-    };
-  });
-}
-
 @Injectable()
 export class ListingsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly moderation: ModerationService,
+    private readonly alerts: AlertsService,
   ) {}
 
   async list(q: ListingQueryDto): Promise<Page<ListingDto>> {
@@ -296,6 +278,7 @@ export class ListingsService {
       },
       include: listingInclude,
     });
+    void this.alerts.listingWentLive(row.id);
     return toListing(row);
   }
 
@@ -326,6 +309,7 @@ export class ListingsService {
       // The same audited path as the moderation console.
       return dto.status === 'REMOVED' ? this.moderation.takedown(user, id) : this.moderation.restore(user, id);
     }
+    const before = dto.price !== undefined ? (await this.prisma.listing.findUniqueOrThrow({ where: { id }, select: { price: true } })).price : null;
     const row = await this.prisma.listing.update({
       where: { id },
       data: {
@@ -341,6 +325,7 @@ export class ListingsService {
       },
       include: listingInclude,
     });
+    if (dto.price !== undefined) void this.alerts.priceChanged(id, before, row.price);
     return toListing(row);
   }
 

@@ -97,6 +97,8 @@ model User {
   moderationActions ModerationAction[]        @relation("ModerationActor")
   messages          Message[]
   saved             SavedListing[]
+  savedSearches     SavedSearch[]
+  notifications     Notification[]
   blocks            Block[]                   @relation("Blocker")
   blockedBy         Block[]                   @relation("Blocked")
   follows           Follow[]
@@ -369,4 +371,38 @@ model ModerationAction {
   createdAt  DateTime             @default(now())
 
   @@index([createdAt])
+}
+
+/// "Tell me when something like this is listed." Matched against every new listing.
+model SavedSearch {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  q         String    @default("")
+  category  Category?
+  city      String?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+enum NotificationKind {
+  NEW_MATCH
+  PRICE_DROP
+}
+
+/// Something worth telling a person about. Read in the app; push delivery comes later.
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      NotificationKind
+  title     String
+  body      String
+  /// Where tapping it goes, a path in the web app.
+  href      String
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  @@index([userId, createdAt])
 }

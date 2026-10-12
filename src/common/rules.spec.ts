@@ -1,6 +1,6 @@
 import { validateEnv } from '../config/env.js';
 import { sniff } from '../uploads/file-store.js';
-import { tokenize } from '../listings/listings.module.js';
+import { tokenize } from '../common/text-search.js';
 import { pickTopResult } from '../search/search.module.js';
 import { slugify } from '../storefronts/storefronts.module.js';
 import { effectiveStatus, type ListingDto, type PublicUser, type StorefrontDto } from './mappers.js';

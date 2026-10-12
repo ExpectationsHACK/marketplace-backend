@@ -6,7 +6,7 @@ Every endpoint the Sokoni frontend needs, with its request and response. The exa
 - **Interactive docs:** `http://localhost:4000/api/docs` (Swagger UI); the OpenAPI JSON is at `/api/docs-json`. On by default in development, off in production unless `SWAGGER_ENABLED=true`.
 - **Uploaded photos** are served outside the prefix: `http://localhost:4000/uploads/<file>`. ID documents are never served there; see [Verification](#verification).
 
-There are 70 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
+There are 76 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
 
 ---
 
@@ -244,6 +244,12 @@ interface Page<T> {
 | PUT | [`/me/following/:storefrontId`](#put-mefollowingstorefrontid) | 🔒 | Follow a shop |
 | DELETE | [`/me/following/:storefrontId`](#delete-mefollowingstorefrontid) | 🔒 | Unfollow a shop |
 | POST | [`/me/recent`](#post-merecent) | 🔒 | Record a view in "Recently viewed" |
+| GET | [`/me/saved-searches`](#get-mesaved-searches) | 🔒 | My saved searches |
+| POST | [`/me/saved-searches`](#post-mesaved-searches) | 🔒 | Save a search (alerts on new matches) |
+| DELETE | [`/me/saved-searches/:id`](#delete-mesaved-searchesid) | 🔒 | Stop a saved search |
+| GET | [`/me/notifications`](#get-menotifications) | 🔒 | My notifications |
+| GET | [`/me/notifications/unread-count`](#get-menotificationsunread-count) | 🔒 | Unread count, for a badge |
+| POST | [`/me/notifications/read`](#post-menotificationsread) | 🔒 | Mark notifications read |
 | GET | [`/conversations`](#get-conversations) | 🔒 | My chats |
 | POST | [`/conversations`](#post-conversations) | 🔒 | Open or reuse a chat about an item |
 | GET | [`/conversations/:id`](#get-conversationsid) | 🔒 | One chat with its latest messages |
@@ -929,6 +935,49 @@ Call this when a listing or shop page opens.
 
 ---
 
+## Alerts
+
+🔒 Saved searches and notifications. A new listing that matches a saved search becomes a `NEW_MATCH` notification for whoever saved it (never for its own seller). A lower price on a saved listing becomes a `PRICE_DROP` notification for everyone who saved it. Notifications are read in the app; push delivery comes later.
+
+### GET /me/saved-searches
+
+**200** `[{ "id": "…", "q": "sandals", "category": "FOR_SALE", "city": "Accra", "label": "“sandals” in For Sale, Accra", "createdAt": "…" }]`. `category` and `city` are omitted when not set.
+
+### POST /me/saved-searches
+
+`{ "q": "vespa", "category": "FOR_SALE", "city": "Kampala" }`: at least one of the three. Matching uses the same rules as `GET /listings`. Saving the same search twice returns the existing one; up to 20 per person.
+
+**201** the saved search. **400** if it's empty or you're at the limit.
+
+### DELETE /me/saved-searches/:id
+
+**204**. **404** if it isn't yours.
+
+### GET /me/notifications
+
+`?limit=` 1–100, default 30. Newest first.
+
+**200**
+
+```json
+{
+  "items": [
+    { "id": "…", "kind": "PRICE_DROP", "title": "Price drop: Vespa scooter, blue", "body": "Now UGX 3,600,000, was UGX 4,500,000.", "href": "/listing/…", "read": false, "createdAt": "…" }
+  ],
+  "unread": 1
+}
+```
+
+### GET /me/notifications/unread-count
+
+**200** `{ "unread": 1 }`. Cheap enough to poll for a badge.
+
+### POST /me/notifications/read
+
+`{ "ids": ["…"] }`, or `{}` to mark everything read. **204**.
+
+---
+
 ## Conversations
 
 In-app chat about an item. The other option is WhatsApp, which the frontend links to directly through `wa.me`; that doesn't involve the API. Every route needs a token, and only the two participants can read or post (**403** for anyone else).
@@ -1246,6 +1295,7 @@ A few more details:
 | `PATCH /storefronts/:id`, `PATCH /products/:id` | `app/dashboard/storefront/storefront-editor.tsx` |
 | `GET /users/:id` and its `/listings`, `/storefront` and `/reviews` | Profile, listing and shop pages |
 | `POST /users/:id/reviews`, `GET /users/:id/review-eligibility`, `PUT /reviews/:id/reply` | `components/review-form.tsx` on profiles |
+| `/me/saved-searches`, `/me/notifications*` | `components/alerts.tsx` (save search, bell), `app/notifications` |
 | `GET /search` | `app/search/page.tsx` |
 | `GET /me/dashboard`, `GET /me/listings` | The seller hub, and the sidebar's "My ads" |
 | `PUT` and `DELETE /me/saved/:id`, `PUT` and `DELETE /me/following/:id`, `POST /me/recent` | `lib/session.tsx` (save, follow, recently viewed) |

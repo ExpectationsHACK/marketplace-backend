@@ -15,7 +15,7 @@ import {
   type StorefrontDto,
 } from '../common/mappers.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { listingTextWhere, tokenize } from '../listings/listings.module.js';
+import { listingTextWhere, tokenize } from '../common/text-search.js';
 
 export class SearchQueryDto {
   @IsOptional()

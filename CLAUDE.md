@@ -18,7 +18,7 @@ npm test               # unit tests (src/**/*.spec.ts)
 npm run test:e2e       # the whole API over HTTP against a fresh, seeded test.db
 npm run lint           # oxlint, type-aware; must be clean
 npx tsc --noEmit -p tsconfig.json
-npm run db:seed        # wipe and reload the demo data (the frontend's fictional seed)
+npm run db:seed        # wipe and reload the demo data (runs the seed with tsx; the prisma db seed wrapper can hang)
 npm run db:reset       # drop, re-migrate, seed
 ```
 

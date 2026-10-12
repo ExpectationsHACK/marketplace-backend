@@ -17,6 +17,7 @@ import { VerificationModule } from './verification/verification.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 import { TrustModule } from './trust/trust.module.js';
 import { ModerationModule } from './moderation/moderation.module.js';
+import { AlertsModule } from './alerts/alerts.module.js';
 
 @Module({
   imports: [
@@ -47,6 +48,7 @@ import { ModerationModule } from './moderation/moderation.module.js';
     UploadsModule,
     TrustModule,
     ModerationModule,
+    AlertsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
