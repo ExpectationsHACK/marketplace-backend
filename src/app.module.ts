@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { SentryGlobalFilter, SentryModule } from '@sentry/nestjs/setup';
 import { JwtModule } from '@nestjs/jwt';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { validateEnv, type Env } from './config/env.js';
@@ -24,6 +25,8 @@ import { SmsModule } from './sms/sms.module.js';
 
 @Module({
   imports: [
+    // Reports unexpected (5xx) errors to Sentry when SENTRY_DSN is set; a no-op otherwise.
+    SentryModule.forRoot(),
     ConfigModule.forRoot({ isGlobal: true, cache: true, validate: validateEnv }),
     JwtModule.registerAsync({
       global: true,
@@ -57,6 +60,7 @@ import { SmsModule } from './sms/sms.module.js';
     SmsModule,
   ],
   providers: [
+    { provide: APP_FILTER, useClass: SentryGlobalFilter },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
   ],

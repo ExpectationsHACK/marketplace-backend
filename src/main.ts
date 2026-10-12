@@ -1,3 +1,5 @@
+// First: error tracking must load before anything it watches.
+import './instrument.js';
 import { Logger, RequestMethod, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';

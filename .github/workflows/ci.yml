@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck, lint and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Test-only values; nothing here is a real secret.
+      DATABASE_URL: file:./ci.db
+      JWT_SECRET: ci-secret-that-is-at-least-32-characters-long
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npm test
+      # Builds its own SQLite file (test.db) from the migrations: see test/global-setup.ts.
+      - run: npm run test:e2e
+      - run: npm run build
+
+      # Fails on known high-severity advisories in production dependencies.
+      - run: npm audit --omit=dev --audit-level=high

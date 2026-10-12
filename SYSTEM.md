@@ -131,4 +131,6 @@ Before real users, all of these are required:
 
 - Nest's logger writes to stdout.
 - `GET /api/health` checks the database and is safe for load balancers.
-- There's no metrics or tracing yet.
+- **Errors go to Sentry** when `SENTRY_DSN` is set (`src/instrument.ts`, loaded first by `main.ts`; `SentryGlobalFilter` reports unexpected errors, not 4xx). Reports are scrubbed: no cookies, auth headers, request bodies or query strings, phone numbers masked, user id only.
+- **CI** (`.github/workflows/ci.yml`): typecheck, lint, unit and e2e tests, build, and `npm audit` on production dependencies, on every push to main and every pull request. **Dependabot** opens weekly update PRs, grouped by family.
+- No metrics yet; set `SENTRY_TRACES_SAMPLE_RATE` for request traces.
