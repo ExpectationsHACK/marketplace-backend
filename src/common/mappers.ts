@@ -124,6 +124,8 @@ export interface MessageDto {
   createdAt: string;
   /** Scam patterns spotted in the body (see conversations/scam-signals.ts); the reader's chat shows a caution. */
   warnings?: ScamSignal[];
+  /** Present when this message is an offer on the chat's listing. */
+  offer?: { amount: number; currency: string; status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'WITHDRAWN' };
 }
 
 export interface Page<T> {
@@ -226,6 +228,7 @@ export function toMessage(m: MessageRow): MessageDto {
     body: m.body,
     createdAt: m.createdAt.toISOString(),
     ...(warnings.length ? { warnings } : {}),
+    ...(m.offerAmount !== null && m.offerStatus ? { offer: { amount: m.offerAmount, currency: m.offerCurrency ?? '', status: m.offerStatus } } : {}),
   };
 }
 

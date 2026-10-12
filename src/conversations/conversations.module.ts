@@ -17,7 +17,7 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
-import { IsDateString, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { CurrentUser, RequireAuth, type AuthUser } from '../common/auth.js';
 import {
   listingInclude,
@@ -53,6 +53,22 @@ export class SendMessageDto {
   @MaxLength(2000)
   body: string;
 }
+
+export class MakeOfferDto {
+  /** A price for the chat's listing, in the listing's currency (whole units, like listing prices). */
+  @IsInt()
+  @Min(1)
+  @Max(1_000_000_000)
+  amount: number;
+}
+
+export class AnswerOfferDto {
+  /** ACCEPTED or DECLINED by the other person; WITHDRAWN by whoever made it. */
+  @IsIn(['ACCEPTED', 'DECLINED', 'WITHDRAWN'])
+  status: 'ACCEPTED' | 'DECLINED' | 'WITHDRAWN';
+}
+
+const money = (amount: number, currency: string) => `${currency} ${amount.toLocaleString('en')}`;
 
 export class MessagesQueryDto {
   /** Return messages sent before this ISO timestamp (for loading older history). */
@@ -250,6 +266,88 @@ export class ConversationsService {
     return toMessage(message);
   }
 
+  /**
+   * An offer on the chat's listing (from either side, so a seller's counter is
+   * just another offer). The newest offer is the live one: any still pending is
+   * withdrawn. No money moves; accepting is a promise to meet and buy.
+   */
+  async offer(user: AuthUser, id: string, dto: MakeOfferDto): Promise<MessageDto> {
+    await this.assertParticipant(user, id);
+    const conversation = await this.prisma.conversation.findUniqueOrThrow({
+      where: { id },
+      select: { listing: { select: { title: true, currency: true, status: true } } },
+    });
+    const listing = conversation.listing;
+    if (!listing) throw new BadRequestException('Offers are for chats about a listing');
+    if (listing.status !== 'ACTIVE') throw new BadRequestException("This listing isn't available any more");
+    const other = await this.prisma.conversationParticipant.findFirst({ where: { conversationId: id, userId: { not: user.id } }, select: { userId: true } });
+    if (other) await this.assertNotBlocked(user.id, other.userId);
+
+    const now = new Date();
+    const [, message] = await this.prisma.$transaction([
+      this.prisma.message.updateMany({ where: { conversationId: id, offerStatus: 'PENDING' }, data: { offerStatus: 'WITHDRAWN' } }),
+      this.prisma.message.create({
+        data: {
+          conversationId: id,
+          senderId: user.id,
+          body: `Offered ${money(dto.amount, listing.currency)} for "${listing.title}"`,
+          offerAmount: dto.amount,
+          offerCurrency: listing.currency,
+          offerStatus: 'PENDING',
+          createdAt: now,
+        },
+      }),
+      this.prisma.conversation.update({ where: { id }, data: { lastMessageAt: now } }),
+      this.prisma.conversationParticipant.update({
+        where: { conversationId_userId: { conversationId: id, userId: user.id } },
+        data: { lastReadAt: now },
+      }),
+    ]);
+    return toMessage(message);
+  }
+
+  /**
+   * Accept or decline (the other person) or withdraw (the offerer) a pending
+   * offer. Accepting or declining also posts a message, so the offerer sees it
+   * in their inbox. Returns the updated offer message.
+   */
+  async answerOffer(user: AuthUser, id: string, messageId: string, dto: AnswerOfferDto): Promise<MessageDto> {
+    await this.assertParticipant(user, id);
+    const offer = await this.prisma.message.findFirst({ where: { id: messageId, conversationId: id, offerAmount: { not: null } } });
+    if (!offer) throw new NotFoundException('Offer not found');
+    if (offer.offerStatus !== 'PENDING') throw new BadRequestException('This offer has already been answered');
+    const mine = offer.senderId === user.id;
+    if (dto.status === 'WITHDRAWN' && !mine) throw new ForbiddenException('Only the person who made an offer can withdraw it');
+    if (dto.status !== 'WITHDRAWN' && mine) throw new ForbiddenException("You can't answer your own offer");
+    if (dto.status !== 'WITHDRAWN') await this.assertNotBlocked(user.id, offer.senderId);
+
+    const now = new Date();
+    const amount = money(offer.offerAmount!, offer.offerCurrency ?? '');
+    const [updated] = await this.prisma.$transaction([
+      // Only if still pending: two answers racing can't both win.
+      this.prisma.message.update({ where: { id: messageId, offerStatus: 'PENDING' }, data: { offerStatus: dto.status } }),
+      ...(dto.status === 'WITHDRAWN'
+        ? []
+        : [
+            this.prisma.message.create({
+              data: {
+                conversationId: id,
+                senderId: user.id,
+                body: dto.status === 'ACCEPTED' ? `Accepted your offer of ${amount}. Let's arrange where to meet.` : `Declined your offer of ${amount}.`,
+                createdAt: now,
+              },
+            }),
+            this.prisma.conversation.update({ where: { id }, data: { lastMessageAt: now } }),
+            this.prisma.conversationParticipant.update({
+              where: { conversationId_userId: { conversationId: id, userId: user.id } },
+              data: { lastReadAt: now },
+            }),
+          ]),
+    ]);
+    if (dto.status !== 'WITHDRAWN') void this.trust.refresh(user.id, offer.senderId);
+    return toMessage(updated);
+  }
+
   async markRead(user: AuthUser, id: string) {
     await this.assertParticipant(user, id);
     await this.prisma.conversationParticipant.update({
@@ -294,6 +392,19 @@ export class ConversationsController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   send(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: SendMessageDto) {
     return this.conversations.send(user, id, dto);
+  }
+
+  /** Make an offer (or a counter-offer) on the chat's listing. */
+  @Post(':id/offers')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  offer(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: MakeOfferDto) {
+    return this.conversations.offer(user, id, dto);
+  }
+
+  /** Accept, decline or withdraw a pending offer. */
+  @Put(':id/offers/:messageId')
+  answerOffer(@CurrentUser() user: AuthUser, @Param('id') id: string, @Param('messageId') messageId: string, @Body() dto: AnswerOfferDto) {
+    return this.conversations.answerOffer(user, id, messageId, dto);
   }
 
   @Post(':id/read')

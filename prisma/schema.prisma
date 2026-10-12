@@ -250,8 +250,20 @@ model Message {
   sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
   body           String
   createdAt      DateTime     @default(now())
+  /// Set on an offer: a price for the chat's listing, in its currency. The body carries a readable copy.
+  offerAmount    Int?
+  offerCurrency  String?
+  offerStatus    OfferStatus?
 
   @@index([conversationId, createdAt])
+}
+
+/// The newest offer in a chat is the live one: a new offer (or counter-offer) withdraws any still pending.
+enum OfferStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  WITHDRAWN
 }
 
 /// "I don't want to hear from this person." Stops messages both ways while it stands.

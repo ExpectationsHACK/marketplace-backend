@@ -685,3 +685,49 @@ describe('near me', () => {
     expect(kampala.items.map((l: { id: string }) => l.id)).toContain(posted.id);
   });
 });
+
+describe('offers', () => {
+  it('makes, counters, answers and withdraws offers on the chat listing', async () => {
+    const buyer = await signIn('+256 790 000 050', 'Offer Buyer');
+    const tunde = await signIn('+234 810 552 6671');
+    const chat = (await api().post('/api/conversations').set(bearer(buyer.token)).send({ withUserId: 'u4', listingId: 'l12' }).expect(200)).body;
+    const currency = chat.listing.currency as string;
+    const offer = (id: string, token: string, amount: number) =>
+      api().post(`/api/conversations/${id}/offers`).set(bearer(token)).send({ amount });
+    const answer = (msg: string, token: string, status: string) =>
+      api().put(`/api/conversations/${chat.id}/offers/${msg}`).set(bearer(token)).send({ status });
+
+    await offer(chat.id, buyer.token, 0).expect(400);
+    const first = (await offer(chat.id, buyer.token, 40000).expect(201)).body;
+    expect(first.offer).toEqual({ amount: 40000, currency, status: 'PENDING' });
+    expect(first.body).toMatch(/^Offered .*40,000/);
+
+    // You can't accept your own; the seller's counter withdraws the pending one.
+    await answer(first.id, buyer.token, 'ACCEPTED').expect(403);
+    const counter = (await offer(chat.id, tunde.token, 45000).expect(201)).body;
+    let thread = (await api().get(`/api/conversations/${chat.id}`).set(bearer(buyer.token)).expect(200)).body;
+    expect(thread.messages.find((m: { id: string }) => m.id === first.id).offer.status).toBe('WITHDRAWN');
+    await answer(first.id, tunde.token, 'ACCEPTED').expect(400);
+
+    // Only the offerer withdraws; the other person accepts, which posts a message.
+    await answer(counter.id, buyer.token, 'WITHDRAWN').expect(403);
+    const accepted = (await answer(counter.id, buyer.token, 'ACCEPTED').expect(200)).body;
+    expect(accepted.offer.status).toBe('ACCEPTED');
+    thread = (await api().get(`/api/conversations/${chat.id}`).set(bearer(tunde.token)).expect(200)).body;
+    expect(thread.messages.at(-1)).toMatchObject({ senderId: buyer.user.id, body: expect.stringMatching(/^Accepted your offer/) });
+    expect(thread.lastMessage.body).toMatch(/^Accepted/);
+    await answer(counter.id, buyer.token, 'DECLINED').expect(400);
+
+    // Withdrawing posts nothing.
+    const again = (await offer(chat.id, buyer.token, 42000).expect(201)).body;
+    expect((await answer(again.id, buyer.token, 'WITHDRAWN').expect(200)).body.offer.status).toBe('WITHDRAWN');
+    thread = (await api().get(`/api/conversations/${chat.id}`).set(bearer(buyer.token)).expect(200)).body;
+    expect(thread.messages.at(-1).id).toBe(again.id);
+
+    // Not in someone else's chat, and only in chats about a listing.
+    const stranger = await signIn('+256 790 000 051', 'Offer Stranger');
+    await offer(chat.id, stranger.token, 1000).expect(403);
+    const plain = (await api().post('/api/conversations').set(bearer(stranger.token)).send({ withUserId: 'u4' }).expect(200)).body;
+    await offer(plain.id, stranger.token, 1000).expect(400);
+  });
+});

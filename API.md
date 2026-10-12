@@ -6,7 +6,7 @@ Every endpoint the Sokoni frontend needs, with its request and response. The exa
 - **Interactive docs:** `http://localhost:4000/api/docs` (Swagger UI); the OpenAPI JSON is at `/api/docs-json`. On by default in development, off in production unless `SWAGGER_ENABLED=true`.
 - **Uploaded photos** are served outside the prefix: `http://localhost:4000/uploads/<file>`. ID documents are never served there; see [Verification](#verification).
 
-There are 76 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
+There are 78 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
 
 ---
 
@@ -159,6 +159,8 @@ interface Message {
   createdAt: string;
   /** Scam patterns spotted in the body: UPFRONT_PAYMENT, CODE_REQUEST, OFF_PLATFORM_PAYMENT, LINK. A caution, never a block. */
   warnings?: ("UPFRONT_PAYMENT" | "CODE_REQUEST" | "OFF_PLATFORM_PAYMENT" | "LINK")[];
+  /** Set when the message is an offer on the chat's listing (see Offers). `body` carries a readable copy. */
+  offer?: { amount: number; currency: string; status: "PENDING" | "ACCEPTED" | "DECLINED" | "WITHDRAWN" };
 }
 
 /** One chat, from the signed-in user's side. */
@@ -256,6 +258,8 @@ interface Page<T> {
 | GET | [`/conversations/:id`](#get-conversationsid) | 🔒 | One chat with its latest messages |
 | GET | [`/conversations/:id/messages`](#get-conversationsidmessages) | 🔒 | Older messages |
 | POST | [`/conversations/:id/messages`](#post-conversationsidmessages) | 🔒 | Send a message |
+| POST | [`/conversations/:id/offers`](#offers) | 🔒 | Make an offer (or counter) on the chat's listing |
+| PUT | [`/conversations/:id/offers/:messageId`](#offers) | 🔒 | Accept, decline or withdraw an offer |
 | POST | [`/conversations/:id/read`](#post-conversationsidread) | 🔒 | Mark a chat read |
 | GET | [`/me/blocks`](#blocking) | 🔒 | People I've blocked |
 | PUT | [`/me/blocks/:userId`](#blocking) | 🔒 | Block someone |
@@ -1060,6 +1064,14 @@ The listing must belong to one of you. A chat displays its listing as the subjec
 `body` is 1–2000 characters. The sender is always the signed-in user. Sending a message also marks the chat read for you.
 
 **201** `Message`.
+
+### Offers
+
+🔒 `POST /conversations/:id/offers` with `{ "amount": 90000 }` (a whole number ≥ 1, in the listing's currency) posts an offer as a message (**201** `Message` with `offer.status` `PENDING`). Either person can make one, so a seller's counter is just another offer. The newest offer is the live one: any offer still pending in the chat becomes `WITHDRAWN`. **400** when the chat isn't about a listing or the listing isn't live; **403** when blocked or not your chat.
+
+🔒 `PUT /conversations/:id/offers/:messageId` with `{ "status": "ACCEPTED" | "DECLINED" | "WITHDRAWN" }`. The other person accepts or declines; whoever made the offer withdraws it (**403** otherwise). Only pending offers can be answered (**400**). Accepting or declining also posts a message from you ("Accepted your offer of NGN 90,000…"), so it reaches the other person's inbox; withdrawing posts nothing. **200** the updated offer `Message`.
+
+No money moves through Sokoni: an accepted offer is an agreement to meet and buy, and the listing stays live until the seller marks it sold.
 
 ### Blocking
 
