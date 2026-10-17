@@ -888,3 +888,30 @@ describe('sessions', () => {
     await api().post('/api/auth/logout').send({ refreshToken: laptop.refreshToken }).expect(204);
   });
 });
+
+describe('product page', () => {
+  it('returns a product with the shop that sells it', async () => {
+    const shop = (await api().get('/api/storefronts').expect(200)).body.items[0];
+    const [product] = (await api().get(`/api/storefronts/${shop.slug}/products`).expect(200)).body;
+    const one = (await api().get(`/api/products/${product.id}`).expect(200)).body;
+    expect(one).toMatchObject({ id: product.id, title: product.title, storefront: { id: shop.id, slug: shop.slug } });
+    await api().get('/api/products/nope').expect(404);
+  });
+});
+
+describe('editing my profile', () => {
+  it('changes name, email and photo, and can remove the email and photo again', async () => {
+    const me = await signIn('+256 790 000 110', 'Profile Editor');
+    const patch = (body: object) => api().patch('/api/me').set(bearer(me.token)).send(body);
+    await patch({ name: 'X' }).expect(400);
+    await patch({ avatarUrl: 'https://tracker.example/me.jpg' }).expect(400);
+    expect((await patch({ name: '  Profile Edited ', email: 'Edited@Example.com', avatarUrl: PHOTO }).expect(200)).body).toMatchObject({
+      name: 'Profile Edited',
+      email: 'edited@example.com',
+      avatarUrl: PHOTO,
+    });
+    const cleared = (await patch({ email: null, avatarUrl: null }).expect(200)).body;
+    expect(cleared.email).toBeUndefined();
+    expect(cleared.avatarUrl).toBeUndefined();
+  });
+});

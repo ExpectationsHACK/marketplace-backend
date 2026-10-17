@@ -448,10 +448,11 @@ export class StorefrontsService {
     return { created: dto.products.length };
   }
 
-  async getProduct(id: string): Promise<ProductDto> {
-    const row = await this.prisma.product.findUnique({ where: { id }, include: productInclude });
+  /** One product with the shop that sells it, so a product page needs a single request. */
+  async getProduct(id: string): Promise<ProductDto & { storefront: StorefrontDto }> {
+    const row = await this.prisma.product.findUnique({ where: { id }, include: { ...productInclude, storefront: { include: storefrontInclude } } });
     if (!row) throw new NotFoundException('Product not found');
-    return toProduct(row);
+    return { ...toProduct(row), storefront: toStorefront(row.storefront) };
   }
 
   private async ownedProduct(user: AuthUser, id: string) {
@@ -561,6 +562,7 @@ export class StorefrontsController {
 export class ProductsController {
   constructor(private readonly shops: StorefrontsService) {}
 
+  /** A product, with its shop. */
   @Get(':id')
   get(@Param('id') id: string) {
     return this.shops.getProduct(id);

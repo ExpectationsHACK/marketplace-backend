@@ -659,7 +659,7 @@ The web app reads a CSV in the browser (columns `title`, `price`, `currency`, `c
 
 ### GET /products/:id
 
-**200** `Product`
+**200** `Product` plus `storefront`: the shop that sells it (a full `Storefront`), so a product page needs one request. **404** for an unknown id.
 
 ```json
 {
@@ -672,7 +672,8 @@ The web app reads a CSV in the browser (columns `title`, `price`, `currency`, `c
   "inStock": true,
   "category": "Fabric",
   "description": "Wax-print Ankara, 6 yards, wide range of colourways. Ideal for aso-ebi sets.",
-  "createdAt": "2026-06-02T00:00:00.000Z"
+  "createdAt": "2026-06-02T00:00:00.000Z",
+  "storefront": { "id": "s1", "slug": "amara-fabrics", "name": "Amara Fabrics & Ankara", "…": "…" }
 }
 ```
 
@@ -864,7 +865,7 @@ Everything under `/me` needs a token.
 { "name": "Amara Chukwu", "email": "amara@amarafabrics.ng", "avatarUrl": "/uploads/0b7d6a3e-….jpg" }
 ```
 
-All fields are optional. `name` is 2–80 characters, and `avatarUrl` must be a path from [`POST /uploads`](#post-uploads). The phone number can't be changed here, because it is the sign-in identity. `responseTime` can't be set either: buyers read it as a trust signal, so it isn't self-declared.
+All fields are optional. `name` is 2–80 characters, and `avatarUrl` must be a path from [`POST /uploads`](#post-uploads). Send `"email": null` or `"avatarUrl": null` to remove one. The phone number can't be changed here, because it is the sign-in identity. `responseTime` can't be set either: buyers read it as a trust signal, so it isn't self-declared.
 
 **200** `MeUser`. **409** if the email is used by another account.
 
