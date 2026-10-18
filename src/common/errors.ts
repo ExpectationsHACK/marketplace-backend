@@ -7,6 +7,11 @@ export class TooManyRequestsException extends HttpException {
   }
 }
 
+/** Prisma's "record to update not found" (P2025): an update whose where clause no longer matches. */
+export function isRecordGone(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2025';
+}
+
 /** Prisma's unique-constraint violation (P2002). */
 export function isUniqueViolation(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002';

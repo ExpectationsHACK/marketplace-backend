@@ -97,6 +97,9 @@ Listing expiry is computed from `expiresAt`, moderator takedowns are recorded in
 | Photos revealing where someone lives | Every public photo is re-encoded with all metadata, GPS included, removed |
 | Decompression bombs | Images over 40 megapixels are refused before decoding |
 | Personal data in error reports | Sentry reports are scrubbed of cookies, headers, bodies and query strings; phones masked |
+| One account holding open thousands of live connections | At most 10 live-update streams per account (`MAX_STREAMS_PER_USER`); more get a 429 and fall back to polling |
+| A signed-out device still hearing live updates | Every way a session ends (sign out, sign out a device, sign out everywhere, a stolen refresh token detected) closes its streams |
+| Two people answering one offer at once | The answer only applies while the offer is still pending; the loser gets a 400, never a 500 |
 
 **Known gaps** (see `README.md`, "Not built yet"):
 

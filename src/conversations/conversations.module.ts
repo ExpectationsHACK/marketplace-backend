@@ -35,16 +35,19 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { TrustService } from '../trust/trust.module.js';
 import { RealtimeService } from '../realtime/realtime.module.js';
+import { isRecordGone } from '../common/errors.js';
 
 export class OpenConversationDto {
   /** The other person (usually the seller). */
   @IsString()
   @IsNotEmpty()
+  @MaxLength(64)
   withUserId: string;
 
   /** The listing the chat is about, if any. It must be one of yours or theirs. */
   @IsOptional()
   @IsString()
+  @MaxLength(64)
   listingId?: string;
 }
 
@@ -333,7 +336,7 @@ export class ConversationsService {
 
     const now = new Date();
     const amount = money(offer.offerAmount!, offer.offerCurrency ?? '');
-    const [updated] = await this.prisma.$transaction([
+    const answer = this.prisma.$transaction([
       // Only if still pending: two answers racing can't both win.
       this.prisma.message.update({ where: { id: messageId, offerStatus: 'PENDING' }, data: { offerStatus: dto.status } }),
       ...(dto.status === 'WITHDRAWN'
@@ -354,6 +357,11 @@ export class ConversationsService {
             }),
           ]),
     ]);
+    // The loser of a race finds the offer no longer pending: the same answer as the check above, not a 500.
+    const [updated] = await answer.catch((error: unknown) => {
+      if (isRecordGone(error)) throw new BadRequestException('This offer has already been answered');
+      throw error;
+    });
     if (dto.status !== 'WITHDRAWN') void this.trust.refresh(user.id, offer.senderId);
     await this.announce(id);
     return toMessage(updated);

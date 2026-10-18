@@ -6,6 +6,7 @@ import type { Role } from '../generated/prisma/enums.js';
 import type { AuthUser, JwtPayload } from '../common/auth.js';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { RealtimeService } from '../realtime/realtime.module.js';
 
 /** Two tabs refreshing with the same token at once both succeed; after this, the old token is a red flag. */
 const ROTATION_GRACE_MS = 60_000;
@@ -43,6 +44,7 @@ export class SessionsService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService<Env, true>,
+    private readonly realtime: RealtimeService,
   ) {}
 
   private refreshLifetimeMs() {
@@ -89,13 +91,17 @@ export class SessionsService {
     }
     // An old token after the grace window: it was copied. End the session for whoever holds it.
     await this.prisma.session.update({ where: { id: previous.id }, data: { revokedAt: now } });
+    this.realtime.endStreams(previous.userId, previous.id);
     throw new UnauthorizedException('This sign-in was used somewhere else, so we signed it out. Sign in again.');
   }
 
   /** Signing out this device. Unknown or already-ended tokens are fine: the result is the same. */
   async revokeByToken(refreshToken: string): Promise<void> {
     const hash = sha256(refreshToken);
-    await this.prisma.session.updateMany({ where: { OR: [{ tokenHash: hash }, { previousHash: hash }], revokedAt: null }, data: { revokedAt: new Date() } });
+    const where = { OR: [{ tokenHash: hash }, { previousHash: hash }], revokedAt: null };
+    const ending = await this.prisma.session.findMany({ where, select: { id: true, userId: true } });
+    await this.prisma.session.updateMany({ where, data: { revokedAt: new Date() } });
+    for (const s of ending) this.realtime.endStreams(s.userId, s.id);
   }
 
   /** "Sign out everywhere": every session ends and every access token stops working on its next request. */
@@ -104,6 +110,7 @@ export class SessionsService {
       this.prisma.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } }),
       this.prisma.user.update({ where: { id: user.id }, data: { tokenVersion: { increment: 1 } } }),
     ]);
+    this.realtime.endStreams(user.id);
   }
 
   async list(user: AuthUser): Promise<SessionDto[]> {
@@ -123,5 +130,6 @@ export class SessionsService {
   async revoke(user: AuthUser, id: string): Promise<void> {
     const { count } = await this.prisma.session.updateMany({ where: { id, userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
     if (!count) throw new NotFoundException('Session not found');
+    this.realtime.endStreams(user.id, id);
   }
 }

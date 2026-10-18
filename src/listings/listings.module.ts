@@ -85,6 +85,7 @@ export class ListingQueryDto extends PageQueryDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(64)
   sellerId?: string;
 
   /** Near me: the searcher's position (round it: a kilometre or so is plenty). Needs both. */
