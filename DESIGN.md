@@ -13,10 +13,11 @@ How the API looks from the outside, and why. `API.md` lists every endpoint. This
 ## Resources and URLs
 
 - **Base path `/api`.** Plural nouns: `/listings`, `/storefronts`, `/products`, `/users`, `/conversations`.
-- **`/me/...`** is everything about the signed-in person: profile, shop, listings, dashboard, library and verification. It never takes a user id.
-- **Admin routes live under `/admin/...`**, behind roles.
+- **`/me/...`** is everything about the signed-in person: profile, shop, listings, dashboard, library, notifications, saved searches, blocks, sessions, verification and the live event stream. It never takes a user id.
+- **Admin routes live under `/admin/...`**, behind roles: verifications, reports, takedowns, the audit log and SMS usage (admins only).
 - **Ids are opaque strings** (CUIDs; the seed keeps the frontend's `u1`, `l1`…). Shops are addressed by slug for reading (`/storefronts/:slug`, as in shareable links) and by id for writing (`PATCH /storefronts/:id`), so a rename can't break a write.
-- **Actions that aren't plain field edits are sub-resources posted to:** `/listings/:id/renew`, `/listings/:id/reports`, `/conversations/:id/read`, `/me/verification/submit`.
+- **Actions that aren't plain field edits are sub-resources posted to:** `/listings/:id/renew`, `/listings/:id/reports`, `/conversations/:id/read`, `/conversations/:id/offers`, `/storefronts/:id/products/bulk`, `/storefronts/:id/whatsapp/request` and `/confirm`, `/me/verification/submit`.
+- **A state change on a sub-record is a `PUT` of the new state:** `PUT /conversations/:id/offers/:messageId` with `{ status }`, `PUT /reviews/:id/reply`.
 - **Membership toggles are idempotent `PUT`/`DELETE` on the pair:** `PUT /me/saved/:listingId`, `DELETE /me/following/:storefrontId`. Doing it twice is fine.
 
 ## Methods and status codes
@@ -33,9 +34,11 @@ How the API looks from the outside, and why. `API.md` lists every endpoint. This
 | Signed in but not allowed | 403 |
 | Not found, or hidden from you (a removed listing) | 404 |
 | Duplicate or conflicting state | 409 |
-| Wrong kind of file | 415 |
+| Wrong kind of file, or a file that doesn't decode as a real image | 415 |
 | New account needs a name | 422 with `code: "NAME_REQUIRED"` |
 | Too many requests | 429 |
+| An upstream service refused (the SMS provider rejected a text) | 502 |
+| A safety limit is in force (the day's SMS cap is reached) | 503 |
 
 ## Shapes
 
@@ -44,7 +47,9 @@ How the API looks from the outside, and why. `API.md` lists every endpoint. This
 - **Money is an integer in whole currency units, plus a `currency` code** (`NGN`, `GHS`, `KES`, `UGX`). There are no floats. No price means "contact for price".
 - **Optional fields are omitted, never `null`.** The exceptions are the dashboard's stats, where `null` means "you have no shop".
 - **Computed values are computed:** a listing reads `EXPIRED` once past `expiresAt`, and nothing stores it.
-- **Collections:** feeds that can grow are paged as `{ items, total, page, limit }` (`?page=&limit=`, at most 50); small bounded lists come back as plain arrays.
+- **Collections:** feeds that can grow are paged as `{ items, total, page, limit }` (`?page=&limit=`, at most 50); small bounded lists come back as plain arrays. Chat history pages backwards with `?before=<createdAt>&limit=`.
+- **Distances** ("near me") are kilometres, rounded to 0.1, on results only.
+- **Photos** are referenced by path (`/uploads/<id>.webp`). Each has a 480px thumbnail at `/uploads/<id>-480.webp`; it's derived, never stored in a record.
 - **People appear at three levels of detail:**
   - `SellerSummary` (name, avatar, verified, trust score) on cards, chats and reviews;
   - `PublicUser` (plus role, member since, response time, and phone if they sell) on profiles;
@@ -57,7 +62,7 @@ How the API looks from the outside, and why. `API.md` lists every endpoint. This
 ```
 
 - `message` is written for people: "You can't review yourself", not "invalid reviewer".
-- `code` is added only when a client must branch on it: `NAME_REQUIRED`, `STOREFRONT_EXISTS` (with the existing `slug`), `NO_STOREFRONT`.
+- `code` is added only when a client must branch on it: `NAME_REQUIRED`, `STOREFRONT_EXISTS` (with the existing `slug`), `NO_STOREFRONT`, `WHATSAPP_NEEDS_CONFIRMATION`, `NO_CONFIRMATION_NEEDED`.
 - Server errors never leak internals. Nest's default 500 body is generic, and the web app replaces 5xx messages with its own copy.
 
 ## Authentication and roles
@@ -65,8 +70,18 @@ How the API looks from the outside, and why. `API.md` lists every endpoint. This
 - **Sign-in is a phone number plus a 6-digit one-time code.** There are no passwords. The same flow creates accounts and needs a `name` the first time.
   - The "name required" answer comes only after the code checks out, so it can't reveal which numbers have accounts.
   - Codes are HMAC-hashed, last 5 minutes, allow 5 tries and work once. Each number gets one every 30 seconds and at most 5 an hour.
-- **A successful sign-in returns a JWT** (HS256, 7 days) as `Authorization: Bearer`. The web app keeps it in an httpOnly cookie and never shows it to page scripts.
-- **Roles are `USER`, `MODERATOR` and `ADMIN`,** granted only in the database for now. Staff can review verifications and take listings down or restore them. They can't edit what sellers wrote, and can't touch shops.
+- **A successful sign-in opens a device session** and returns a short-lived access token (HS256 JWT, 15 minutes by default, sent as `Authorization: Bearer`) and an opaque refresh token.
+  - `POST /auth/refresh` trades the refresh token for a new pair. It rotates on every use; the previous one keeps working for 60 seconds (parallel requests), and after that it counts as stolen and ends the session.
+  - `POST /auth/logout` ends one session; `POST /auth/logout-all` ends them all and invalidates every access token at once (the account's token version moves on). `GET /me/sessions` lists devices.
+  - The web app keeps both tokens in httpOnly cookies and never shows them to page scripts.
+- **Roles are `USER`, `MODERATOR` and `ADMIN`,** granted only in the database for now.
+  - Staff review verifications, work the report queue, and take listings down or restore them; every decision lands in the audit log.
+  - They can't edit what sellers wrote, and can't touch shops.
+  - SMS usage is for admins only.
+
+## Live updates
+
+`GET /me/events` is a server-sent-events stream for the signed-in person: `chat` (with a `conversationId`) when one of their chats has news, `notification` when an alert lands, and `ping` every 25 seconds. Events carry ids only; clients refetch through the normal endpoints, so the stream never bypasses a permission check. Missed events aren't replayed: a client refetches once after reconnecting.
 
 ## Privacy
 
@@ -75,16 +90,19 @@ How the API looks from the outside, and why. `API.md` lists every endpoint. This
 | Phone number | The person; anyone, once the person sells (a shop or a live listing); moderators reviewing their verification |
 | Email | The person |
 | ID document, selfie | Moderators, streamed through `/admin/verifications/:userId/files/:kind`, never cached, never given a URL |
-| Chats | The two participants |
+| Chats, offers | The two participants |
+| Who you blocked | You (the blocked person only learns they can't message you) |
+| Signed-in devices | The person |
 | Reports | Stored for the trust team; the seller isn't told who reported |
 | Saved items, follows, recently viewed | The person |
 
-Image fields take only Sokoni-hosted photo paths, so no record can embed a third-party tracking pixel.
+Image fields take only Sokoni-hosted photo paths, so no record can embed a third-party tracking pixel. Every public photo is re-encoded on upload, which strips the GPS position phones embed.
 
 ## Rate limiting
 
 - **Per client IP:** 120 requests a minute overall, plus tighter limits on writes that cost money or invite spam. The full list is in `API.md`.
 - **Per phone number:** one-time codes, so rotating IPs doesn't help.
+- **Per day:** texts are counted; past `SMS_DAILY_ALERT_AT` admins are told, and at `SMS_DAILY_CAP` codes stop until midnight UTC.
 - **Behind a proxy:** the API trusts `X-Forwarded-For` only from the hops in `TRUST_PROXY`.
 
 ## Evolving the API

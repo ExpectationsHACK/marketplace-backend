@@ -8,6 +8,7 @@ It is built with NestJS 12, Prisma 7 and SQLite, and serves the Sokoni web app (
 2. Then `npm run dev` in the web app.
 
 - **[API.md](API.md)** lists every endpoint with real request and response examples, and shows where the web app uses each one.
+- **[PROJECT.md](PROJECT.md)** is the state of the whole project (both repos): what's built, decisions and open items.
 - **[SYSTEM.md](SYSTEM.md)** covers how the web app, API, database and files fit together, the security model, and what production needs.
 - **[DESIGN.md](DESIGN.md)** gives the API's design rules: shapes, errors, auth and privacy.
 - **[CLAUDE.md](CLAUDE.md)** is the working guide for changing the code.

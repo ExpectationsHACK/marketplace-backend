@@ -1,6 +1,6 @@
 # Sokoni — system overview (from the API's side)
 
-Sokoni is two applications. The web app has its own `SYSTEM.md`, written from the browser's side; together, the two files describe the whole system.
+Sokoni is two applications. The web app has its own `SYSTEM.md`, written from the browser's side; together, the two files describe the whole system. `PROJECT.md` has what's built, the decisions and the open items.
 
 | Part | Repository | Runs | Job |
 | --- | --- | --- | --- |
@@ -11,9 +11,10 @@ Sokoni is two applications. The web app has its own `SYSTEM.md`, written from th
 
 ```
  Browser ──HTTPS──▶ Web app (Next.js) ──HTTP, private network──▶ API (NestJS) ──▶ Database
-   │                  │ pages: server-rendered, call the API         │            └──▶ uploads/  (public photos)
-   │                  │ /api/*: proxy, adds Bearer from cookie       │            └──▶ private-uploads/ (ID docs)
-   │                  │ /auth/session: sign-in sets httpOnly cookie  │
+   │                  │ pages: server-rendered, call the API         │            ├──▶ Files: disk or S3 bucket
+   │                  │ /api/*: proxy, adds Bearer from cookie       │            │    (public photos, private ID docs)
+   │                  │ /auth/session: sign-in sets the cookies      │            ├──▶ SMS provider (sign-in codes)
+   │                  │ proxy.ts: refreshes the session              │            └──▶ Sentry (errors, if configured)
    │                  │ /uploads/*: serves public photos             │
    └── never talks to the API directly ──────────────────────────────┘
 ```
@@ -22,28 +23,27 @@ Sokoni is two applications. The web app has its own `SYSTEM.md`, written from th
 
 **A request goes through, in order:**
 
-1. Express, with `trust proxy` (`TRUST_PROXY`).
-2. Static `/uploads`, for public photos only.
-3. The throttler guard, which limits per client IP, with tighter limits on some routes.
-4. The auth guard. It verifies any bearer token, re-reads the user, and enforces `@RequireAuth` and `@RequireRoles`.
-5. The validation pipe, which whitelists fields, rejects unknown ones, and transforms types.
-6. The controller and its service, using Prisma.
-7. The mappers, which build response shapes and apply the privacy rules.
-8. Nest's exception layer, which gives a consistent error body.
+1. Express, with `trust proxy` (`TRUST_PROXY`). Every route is under `/api` except `GET /uploads/:name` (public photos).
+2. The throttler guard, which limits per client IP, with tighter limits on some routes.
+3. The auth guard. It verifies any bearer token, re-reads the user with its token version and the token's session, and enforces `@RequireAuth` and `@RequireRoles`.
+4. The validation pipe, which whitelists fields, rejects unknown ones, and transforms types.
+5. The controller and its service, using Prisma.
+6. The mappers, which build response shapes and apply the privacy rules.
+7. `SentryGlobalFilter`, which reports unexpected errors (when `SENTRY_DSN` is set) and hands every error to Nest's exception layer for a consistent body.
 
 **Modules:**
 
 | Module | Owns |
 | --- | --- |
-| `auth` | Phone sign-in: one-time codes (`OtpService`, HMAC-hashed, capped per number) and JWT issue |
-| `listings` | Classifieds: browse/filter/sort, post, edit, mark sold, renew, report, moderator takedown |
+| `auth` | Phone sign-in: one-time codes (`OtpService`, HMAC-hashed, capped per number), device sessions and rotating refresh tokens (`SessionsService`), sign out of one device or all |
+| `listings` | Classifieds: browse, filter, sort, "near me" (radius around a position), post, edit, mark sold, renew, report |
 | `storefronts` | WhatsApp shops and their products (owner-only writes, bulk import), confirming a new WhatsApp number, and shop stats (`stats.module.ts`: daily views and WhatsApp taps) |
 | `users` | Public profiles, a person's listings, shop and reviews |
 | `search` | Search with a top result, categories with live counts and cities |
 | `me` | The signed-in person: profile, shop, listings, dashboard, library (saved, following, recently viewed) |
 | `conversations` | In-app chat about an item: open-or-reuse, messages, offers, read state, scam warnings, blocking |
 | `verification` | Phone confirmation, private ID and selfie upload, submission, moderator review and file access |
-| `uploads` | `FileStore` (public photos vs private documents, byte sniffing), `POST /uploads`, `GET /health` |
+| `uploads` | `FileStore` (public photos vs private documents, byte sniffing, sharp re-encoding with thumbnails), `DiskStore` and `S3Store`, `POST /uploads`, `GET /uploads/:name`, `GET /health` |
 | `trust` | Computes trust scores from verification, age, reviews, reply speed and takedowns (global) |
 | `moderation` | The report queue, takedowns and restores, and the audit log (global) |
 | `alerts` | Saved searches and notifications: new matches and price drops (global) |
@@ -52,15 +52,18 @@ Sokoni is two applications. The web app has its own `SYSTEM.md`, written from th
 
 **Data model, in brief:**
 
-- A `User` has at most one `Storefront`, which has `Product`s, and many `Listing`s.
-- `Listing`s and `Product`s have ordered image rows.
-- `Conversation`s have two `ConversationParticipant`s (with `lastReadAt`) and `Message`s.
-- `Review`s are one per reviewer per seller.
-- `SavedListing`, `Follow` and `RecentView` make up the library.
+- A `User` has at most one `Storefront`, which has `Product`s, and many `Listing`s. A `User` also has device `Session`s and a `tokenVersion`.
+- `Listing`s and `Product`s have ordered image rows. Listings have optional coordinates (filled from a known city when not sent) for "near me".
+- `Conversation`s have two `ConversationParticipant`s (with `lastReadAt`) and `Message`s. A message can be an offer (`offerAmount`, `offerCurrency`, `offerStatus`).
+- `Block` stops messages both ways between two people.
+- `Review`s are one per reviewer per seller, with an optional seller `reply`.
+- `SavedListing`, `Follow` and `RecentView` make up the library. `SavedSearch` and `Notification` drive alerts.
 - `Verification` is one per user, holding private file keys and a review state.
-- `OtpCode` and `Report` complete the model.
+- `Report` and `ModerationAction` (the audit log) back the moderation console.
+- `ShopDailyStat` counts a shop's daily views and WhatsApp taps; `SmsDailyCount` counts texts for the spend watch.
+- `OtpCode` completes the model.
 
-Listing expiry is computed from `expiresAt`, and moderator takedowns are recorded in `takenDownAt`.
+Listing expiry is computed from `expiresAt`, moderator takedowns are recorded in `takenDownAt`, and trust scores are recomputed from their inputs, never typed in.
 
 ## Identity and sessions
 
@@ -89,13 +92,17 @@ Listing expiry is computed from `expiresAt`, and moderator takedowns are recorde
 | Mass assignment, odd input | Whitelisting validation pipe; unknown fields are a 400 |
 | Spam and floods | Per-route throttles on writes; global per-IP limit |
 | Forged client IPs | `X-Forwarded-For` is honoured only from `TRUST_PROXY` hops |
+| A stolen session token | 15-minute access tokens; refresh tokens rotate, and a reused old one ends its session; "sign out everywhere" invalidates every token at once |
+| SMS pumping (bots texting premium numbers to run up the bill) | Per-number code limits, a daily count with an admin alert, and an optional hard cap |
+| Photos revealing where someone lives | Every public photo is re-encoded with all metadata, GPS included, removed |
+| Decompression bombs | Images over 40 megapixels are refused before decoding |
+| Personal data in error reports | Sentry reports are scrubbed of cookies, headers, bodies and query strings; phones masked |
 
 **Known gaps** (see `README.md`, "Not built yet"):
 
-- No token revocation.
 - Domain reservations aren't verified, so a domain can be squatted.
-- Rate limits are in memory, per process.
-- Photos uploaded straight to the API keep their metadata (the web app strips it before upload).
+- Rate limits and the live-update bus are in memory, per process.
+- Scam warnings are pattern-based cautions, not a filter: they flag, never block.
 
 ## Configuration
 
@@ -112,8 +119,15 @@ Listing expiry is computed from `expiresAt`, and moderator takedowns are recorde
 | `PRIVATE_UPLOAD_DIR` | `./private-uploads` | ID documents; must not be inside `UPLOAD_DIR` |
 | `STORAGE_DRIVER` | `disk` | `s3` uses `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, and optionally `S3_PRIVATE_BUCKET` |
 | `OTP_DEV_ECHO` | `false` | Returns codes in responses. Refused when `NODE_ENV=production` |
-| `TRUST_PROXY` | `loopback` | Which hops may set `X-Forwarded-For` |
+| `SMS_PROVIDER` | `log` | `africastalking` (`AT_USERNAME`, `AT_API_KEY`, optional `AT_SENDER_ID`, `AT_SANDBOX`) or `twilio` (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM`). `log` is refused in production |
+| `SMS_DAILY_ALERT_AT`, `SMS_DAILY_CAP` | `1000`, `0` | Texts a day before admins are alerted; texts a day before sending stops (0 = no cap) |
+| `SMS_UNIT_COST`, `SMS_COST_CURRENCY` | `0`, `USD` | Your provider's price per text, for cost estimates (0 = unknown) |
+| `SMS_ALERT_WEBHOOK_URL` | unset | Alerts are also POSTed here (https only; Slack-compatible) |
+| `SENTRY_DSN` | unset | Error tracking; also `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`, `SENTRY_TRACES_SAMPLE_RATE` |
+| `TRUST_PROXY` | `loopback` | Which hops may set `X-Forwarded-For`: `true`, a hop count, or Express's named ranges |
 | `SWAGGER_ENABLED` | on, off in production | `/api/docs` |
+
+`.env.example` has every variable with a comment.
 
 ## Running it in production
 
@@ -121,11 +135,12 @@ Before real users, all of these are required:
 
 1. **Keep the API off the public internet.** Only the web app should reach it. Set `TRUST_PROXY` to the web app's address range.
 2. **Put the web app behind a proxy or load balancer that appends `X-Forwarded-For`,** and terminate HTTPS there. Otherwise every visitor shares the web server's rate limit, or can forge their own address.
-3. **Secrets:** a long random `JWT_SECRET`, `OTP_DEV_ECHO=false`, `NODE_ENV=production`.
+3. **Secrets:** a long random `JWT_SECRET`, `OTP_DEV_ECHO=false`, `NODE_ENV=production`, `JWT_EXPIRES_IN=15m`.
 4. **Postgres** instead of SQLite, with backups. See the README for the switch.
 5. **Object storage:** `STORAGE_DRIVER=s3` with a private bucket (or a separate `S3_PRIVATE_BUCKET` for documents).
 6. **An SMS provider:** `SMS_PROVIDER=africastalking` or `twilio` with its keys (the server won't start in production on `log`). Set `SMS_UNIT_COST`, a `SMS_DAILY_ALERT_AT` you'd want to hear about, and a `SMS_DAILY_CAP` well above a normal day, since toll fraud targets one-time-code endpoints.
-7. **A shared rate-limit store,** such as Redis, once there's more than one API process.
+7. **A shared rate-limit store and live-update bus** (Redis, or Postgres `LISTEN/NOTIFY` for the bus) once there's more than one API process.
+8. **Error tracking:** set `SENTRY_DSN` (and `SENTRY_RELEASE` to the deployed commit).
 
 **Observability today:**
 
