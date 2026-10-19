@@ -205,9 +205,13 @@ model Listing {
   conversations Conversation[]
   reports       Report[]
 
-  @@index([category, status])
+  /// Feeds: newest first, overall and per category. expiresAt is included so the live-listing
+  /// counts on every page are answered from the index alone. Near me: the lat/lng box.
+  @@index([status, createdAt, expiresAt])
+  @@index([category, status, createdAt, expiresAt])
   @@index([sellerId])
   @@index([city])
+  @@index([lat, lng])
 }
 
 model ListingImage {
@@ -242,9 +246,12 @@ model Conversation {
   listingId     String?
   listing       Listing?                  @relation(fields: [listingId], references: [id], onDelete: SetNull)
   lastMessageAt DateTime                  @default(now())
+  /// The newest message, kept in step on every write so chat lists don't scan messages.
+  lastMessageId String?                   @unique
+  lastMessage   Message?                  @relation("ConversationLastMessage", fields: [lastMessageId], references: [id], onDelete: SetNull)
   createdAt     DateTime                  @default(now())
   participants  ConversationParticipant[]
-  messages      Message[]
+  messages      Message[]                 @relation("ConversationMessages")
 }
 
 model ConversationParticipant {
@@ -261,7 +268,8 @@ model ConversationParticipant {
 model Message {
   id             String       @id @default(cuid())
   conversationId String
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation   Conversation @relation("ConversationMessages", fields: [conversationId], references: [id], onDelete: Cascade)
+  lastOf         Conversation? @relation("ConversationLastMessage")
   senderId       String
   sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
   body           String
@@ -321,6 +329,8 @@ model SavedListing {
   createdAt DateTime @default(now())
 
   @@id([userId, listingId])
+  /// Who saved this listing (price-drop alerts).
+  @@index([listingId])
 }
 
 model Follow {
@@ -331,6 +341,7 @@ model Follow {
   createdAt    DateTime   @default(now())
 
   @@id([userId, storefrontId])
+  @@index([storefrontId])
 }
 
 model RecentView {

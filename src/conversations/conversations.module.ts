@@ -18,6 +18,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
 import { IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { randomBytes } from 'node:crypto';
 import { CurrentUser, RequireAuth, type AuthUser } from '../common/auth.js';
 import {
   listingInclude,
@@ -72,6 +73,9 @@ export class AnswerOfferDto {
   status: 'ACCEPTED' | 'DECLINED' | 'WITHDRAWN';
 }
 
+/** A message id chosen up front, so one batch can write the message and point its chat at it. */
+const newMessageId = () => `m${randomBytes(12).toString('hex')}`;
+
 const money = (amount: number, currency: string) => `${currency} ${amount.toLocaleString('en')}`;
 
 export class MessagesQueryDto {
@@ -114,7 +118,7 @@ type ConversationRow = {
   listingId: string | null;
   lastMessageAt: Date;
   listing: Parameters<typeof toListing>[0] | null;
-  messages: Parameters<typeof toMessage>[0][];
+  lastMessage: Parameters<typeof toMessage>[0] | null;
   participants: {
     userId: string;
     lastReadAt: Date | null;
@@ -140,7 +144,7 @@ export class ConversationsService {
   private summaryInclude() {
     return {
       listing: { include: listingInclude },
-      messages: { orderBy: { createdAt: 'desc' as const }, take: 1 },
+      lastMessage: true,
       participants: { include: { user: { include: { storefront: { select: { whatsappNumber: true } } } } } },
     };
   }
@@ -160,7 +164,7 @@ export class ConversationsService {
     return rows.map((c, i) => {
       const me = c.participants.find((p) => p.userId === userId);
       const other = others[i];
-      const last = c.messages[0];
+      const last = c.lastMessage;
       const sells = sellers.has(other.userId);
       return {
         id: c.id,
@@ -264,9 +268,10 @@ export class ConversationsService {
     const body = dto.body.trim();
     if (!body) throw new BadRequestException('Write a message first');
     const now = new Date();
+    const messageId = newMessageId();
     const [message] = await this.prisma.$transaction([
-      this.prisma.message.create({ data: { conversationId: id, senderId: user.id, body, createdAt: now } }),
-      this.prisma.conversation.update({ where: { id }, data: { lastMessageAt: now } }),
+      this.prisma.message.create({ data: { id: messageId, conversationId: id, senderId: user.id, body, createdAt: now } }),
+      this.prisma.conversation.update({ where: { id }, data: { lastMessageAt: now, lastMessageId: messageId } }),
       this.prisma.conversationParticipant.update({
         where: { conversationId_userId: { conversationId: id, userId: user.id } },
         data: { lastReadAt: now },
@@ -296,10 +301,12 @@ export class ConversationsService {
     if (other) await this.assertNotBlocked(user.id, other.userId);
 
     const now = new Date();
+    const messageId = newMessageId();
     const [, message] = await this.prisma.$transaction([
       this.prisma.message.updateMany({ where: { conversationId: id, offerStatus: 'PENDING' }, data: { offerStatus: 'WITHDRAWN' } }),
       this.prisma.message.create({
         data: {
+          id: messageId,
           conversationId: id,
           senderId: user.id,
           body: `Offered ${money(dto.amount, listing.currency)} for "${listing.title}"`,
@@ -309,7 +316,7 @@ export class ConversationsService {
           createdAt: now,
         },
       }),
-      this.prisma.conversation.update({ where: { id }, data: { lastMessageAt: now } }),
+      this.prisma.conversation.update({ where: { id }, data: { lastMessageAt: now, lastMessageId: messageId } }),
       this.prisma.conversationParticipant.update({
         where: { conversationId_userId: { conversationId: id, userId: user.id } },
         data: { lastReadAt: now },
@@ -335,6 +342,7 @@ export class ConversationsService {
     if (dto.status !== 'WITHDRAWN') await this.assertNotBlocked(user.id, offer.senderId);
 
     const now = new Date();
+    const replyId = newMessageId();
     const amount = money(offer.offerAmount!, offer.offerCurrency ?? '');
     const answer = this.prisma.$transaction([
       // Only if still pending: two answers racing can't both win.
@@ -344,13 +352,14 @@ export class ConversationsService {
         : [
             this.prisma.message.create({
               data: {
+                id: replyId,
                 conversationId: id,
                 senderId: user.id,
                 body: dto.status === 'ACCEPTED' ? `Accepted your offer of ${amount}. Let's arrange where to meet.` : `Declined your offer of ${amount}.`,
                 createdAt: now,
               },
             }),
-            this.prisma.conversation.update({ where: { id }, data: { lastMessageAt: now } }),
+            this.prisma.conversation.update({ where: { id }, data: { lastMessageAt: now, lastMessageId: replyId } }),
             this.prisma.conversationParticipant.update({
               where: { conversationId_userId: { conversationId: id, userId: user.id } },
               data: { lastReadAt: now },

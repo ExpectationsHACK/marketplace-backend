@@ -17,3 +17,5 @@ coverage
 /test-uploads
 /private-uploads
 /test-private-uploads
+*.db-wal
+*.db-shm

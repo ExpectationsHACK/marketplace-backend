@@ -138,7 +138,7 @@ export class MeService {
       this.prisma.conversation.findMany({
         where: { participants: { some: { userId: user.id } } },
         include: {
-          messages: { orderBy: { createdAt: 'desc' }, take: 1 },
+          lastMessage: true,
           participants: { where: { userId: { not: user.id } }, include: { user: { select: sellerSelect } } },
         },
         orderBy: { lastMessageAt: 'desc' },
@@ -147,7 +147,7 @@ export class MeService {
 
     const tasks: DashboardTask[] = [];
     for (const c of conversations) {
-      const last = c.messages[0];
+      const last = c.lastMessage;
       const other = c.participants[0]?.user;
       if (last && other && last.senderId !== user.id) {
         tasks.push({

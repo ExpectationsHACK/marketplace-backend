@@ -45,6 +45,7 @@ import { listingInclude, liveListingWhere, toListing, type ListingDto, type Page
 import { PrismaService } from '../prisma/prisma.service.js';
 import { listingTextWhere, tokenize } from '../common/text-search.js';
 import { boundingBox, distanceKm, placeOf } from '../common/places.js';
+import { invalidateCategoryCounts } from '../search/category-counts.js';
 
 const NEAR_CAP = 500;
 import { ModerationService } from '../moderation/moderation.module.js';
@@ -340,6 +341,7 @@ export class ListingsService {
       include: listingInclude,
     });
     void this.alerts.listingWentLive(row.id);
+    invalidateCategoryCounts();
     return toListing(row);
   }
 
@@ -389,6 +391,7 @@ export class ListingsService {
       include: listingInclude,
     });
     if (dto.price !== undefined) void this.alerts.priceChanged(id, before, row.price);
+    invalidateCategoryCounts();
     return toListing(row);
   }
 
@@ -401,6 +404,7 @@ export class ListingsService {
       data: { status: 'ACTIVE', createdAt: now, expiresAt: new Date(now.getTime() + LISTING_TTL_DAYS * 86_400_000) },
       include: listingInclude,
     });
+    invalidateCategoryCounts();
     return toListing(row);
   }
 

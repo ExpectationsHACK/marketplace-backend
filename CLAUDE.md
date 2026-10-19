@@ -22,6 +22,8 @@ npx tsc --noEmit -p tsconfig.json
 npm run db:generate    # regenerate the Prisma client (after schema changes and on fresh clones)
 npm run db:seed        # wipe and reload the demo data (runs the seed with tsx; the prisma db seed wrapper can hang)
 npm run db:reset       # drop, re-migrate, seed
+npm run perf:db        # build perf.db: dev.db grown to 20k listings, 2k users, a 300-chat user (never touches dev.db)
+npm run perf:bench     # time the busiest reads against an API on perf.db (port 4100; see SYSTEM.md, "Performance")
 ```
 
 Before calling anything done: `npx tsc --noEmit -p tsconfig.json && npm run lint && npm test && npm run test:e2e && npm run build`. CI (`.github/workflows/ci.yml`) runs the same, plus `npm audit` on production dependencies.
@@ -114,9 +116,11 @@ test/app.e2e-spec.ts          end-to-end suite, including a "security" describe 
 10. **Errors.** Throw Nest HTTP exceptions with a person-readable `message`; the web app shows 4xx messages verbatim, so write them for people.
     - Add a `code` only when the UI must branch on it (`NAME_REQUIRED`, `STOREFRONT_EXISTS`, `NO_STOREFRONT`, `WHATSAPP_NEEDS_CONFIRMATION`, `NO_CONFIRMATION_NEEDED`).
     - Catch unique violations with `isUniqueViolation()` and rethrow anything else.
-11. **Tell people when something changed for them.** After a write that affects another person's chats or notifications, call `RealtimeService.notify(userIds, event)`: conversations do it in `announce()`, alerts in `notify()`. Events carry ids only; clients refetch.
-12. **Expiry is computed** (`effectiveStatus`, `liveListingWhere`), never stored; public feeds always filter with `liveListingWhere()`.
-13. **No invented claims.** Seed data is fictional, and must stay so. No user counts, prices or limits the product hasn't decided.
+11. **Chats keep `lastMessageId` in step.** Every write that creates a message sets the chat's `lastMessageAt` and `lastMessageId` in the same transaction (ids come from `newMessageId()`, so one batch can do both). Chat lists read `lastMessage`; never go back to `messages: { take: 1 }`, which reads every message.
+12. **Category counts are cached** (`search/category-counts.ts`, 30 seconds). Any write that can change which listings are live calls `invalidateCategoryCounts()`.
+13. **Tell people when something changed for them.** After a write that affects another person's chats or notifications, call `RealtimeService.notify(userIds, event)`: conversations do it in `announce()`, alerts in `notify()`. Events carry ids only; clients refetch.
+14. **Expiry is computed** (`effectiveStatus`, `liveListingWhere`), never stored; public feeds always filter with `liveListingWhere()`.
+15. **No invented claims.** Seed data is fictional, and must stay so. No user counts, prices or limits the product hasn't decided.
 
 ## Changing the schema
 
@@ -127,6 +131,8 @@ npx prisma migrate diff --from-migrations prisma/migrations --to-schema prisma/s
 mkdir prisma/migrations/<timestamp>_<name> && mv /tmp/migration.sql prisma/migrations/<timestamp>_<name>/
 npx prisma migrate deploy && npm run db:generate
 ```
+
+**Indexes:** check a new query's plan on `perf.db` (`EXPLAIN QUERY PLAN`) before and after adding one. An index without fresh statistics can make SQLite pick a much worse plan: end any migration that adds indexes with `ANALYZE;`.
 
 Keep the schema portable to Postgres: no scalar lists, and keep `Int` prices within 32 bits (or move them to `BigInt`) before switching. `README.md`, "Moving to Postgres", has the steps.
 

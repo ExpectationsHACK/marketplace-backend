@@ -915,3 +915,16 @@ describe('editing my profile', () => {
     expect(cleared.avatarUrl).toBeUndefined();
   });
 });
+
+describe('category counts', () => {
+  it('stay exact right after a post, despite the cache', async () => {
+    const seller = await signIn('+256 790 000 120', 'Count Seller');
+    const count = async () => (await api().get('/api/categories').expect(200)).body.find((c: { key: string }) => c.key === 'GIGS').liveCount as number;
+    const before = await count();
+    await count(); // now cached
+    const posted = (await api().post('/api/listings').set(bearer(seller.token)).send({ category: 'GIGS', title: 'Count check gig', description: 'Checking the category count.', currency: 'UGX', city: 'Kampala' }).expect(201)).body;
+    expect(await count()).toBe(before + 1);
+    await api().patch(`/api/listings/${posted.id}`).set(bearer(seller.token)).send({ status: 'REMOVED' }).expect(200);
+    expect(await count()).toBe(before);
+  });
+});

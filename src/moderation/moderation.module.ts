@@ -6,6 +6,7 @@ import { CurrentUser, RequireRoles, type AuthUser } from '../common/auth.js';
 import { listingInclude, sellerSelect, toListing, toSeller, type ListingDto, type SellerSummary } from '../common/mappers.js';
 import type { ModerationActionType } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { invalidateCategoryCounts } from '../search/category-counts.js';
 import { TrustService } from '../trust/trust.module.js';
 
 export class ModerationNoteDto {
@@ -113,6 +114,7 @@ export class ModerationService {
       this.prisma.listing.update({ where: { id }, data: { status: 'REMOVED', takenDownAt: now } }),
       this.prisma.report.updateMany({ where: { listingId: id, status: 'OPEN' }, data: { status: 'ACTIONED', resolvedAt: now } }),
     ]);
+    invalidateCategoryCounts();
     await this.record(actor, 'TAKEDOWN', 'listing', id, note);
     await this.trust.refresh(sellerId);
     return toListing(await this.prisma.listing.findUniqueOrThrow({ where: { id }, include: listingInclude }));
@@ -122,6 +124,7 @@ export class ModerationService {
   async restore(actor: AuthUser, id: string, note?: string): Promise<ListingDto> {
     const { sellerId } = await this.listingOrThrow(id);
     await this.prisma.listing.update({ where: { id }, data: { status: 'ACTIVE', takenDownAt: null } });
+    invalidateCategoryCounts();
     await this.record(actor, 'RESTORE', 'listing', id, note);
     await this.trust.refresh(sellerId);
     return toListing(await this.prisma.listing.findUniqueOrThrow({ where: { id }, include: listingInclude }));

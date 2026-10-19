@@ -15,6 +15,7 @@ import {
   type StorefrontDto,
 } from '../common/mappers.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { categoryCounts } from './category-counts.js';
 import { listingTextWhere, tokenize } from '../common/text-search.js';
 
 export class SearchQueryDto {
@@ -131,7 +132,7 @@ export class CategoriesController {
   /** Listing categories with display metadata, live listing counts, and the cities they're in (for filter chips). */
   @Get()
   async list() {
-    const rows = await this.prisma.listing.groupBy({ by: ['category', 'city'], where: liveListingWhere(), _count: true });
+    const rows = await categoryCounts(() => this.prisma.listing.groupBy({ by: ['category', 'city'], where: liveListingWhere(), _count: true }));
     return CATEGORIES.map((key: Category) => {
       const mine = rows.filter((r) => r.category === key);
       return {

@@ -193,6 +193,8 @@ async function main() {
         },
       },
     });
+    // Point the chat at its newest message (it has to exist first).
+    if (last) await prisma.conversation.update({ where: { id: c.id }, data: { lastMessageId: last.id } });
   }
 
   // The demo user's starting library, matching the frontend's library-store defaults.

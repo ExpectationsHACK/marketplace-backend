@@ -145,6 +145,12 @@ Before real users, all of these are required:
 7. **A shared rate-limit store and live-update bus** (Redis, or Postgres `LISTEN/NOTIFY` for the bus) once there's more than one API process.
 8. **Error tracking:** set `SENTRY_DSN` (and `SENTRY_RELEASE` to the deployed commit).
 
+**Performance:**
+
+- `npm run perf:db` builds `perf.db` (dev data plus 20,000 listings, 2,000 users, 30,000 saves, 3,000 saved searches, and a user with 300 chats). Run an API on it (`NODE_ENV=development DATABASE_URL=file:./perf.db PORT=4100 node dist/main.js`), then `npm run perf:bench`.
+- Measured on that data (2026-10-18), median per request through Node's `fetch`, which adds about 8–10 ms of its own on Windows: most reads take 20–60 ms. Keyword search (about 90–120 ms) is the slowest, since SQLite's `LIKE` can't use an index; Postgres full-text search is the fix. A 300-chat list takes about 95 ms.
+- What's in place: covering indexes for the feeds and their live counts, indexes for near me, savers and followers; each chat's last message stored on the chat; category counts cached for 30 seconds; `PRAGMA optimize` at startup so SQLite's statistics stay fresh.
+
 **Observability today:**
 
 - Nest's logger writes to stdout.

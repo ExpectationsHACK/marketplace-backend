@@ -22,7 +22,9 @@
     "db:migrate": "prisma migrate dev",
     "db:generate": "prisma generate",
     "db:seed": "tsx prisma/seed.ts",
-    "db:reset": "prisma migrate reset --force && tsx prisma/seed.ts"
+    "db:reset": "prisma migrate reset --force && tsx prisma/seed.ts",
+    "perf:db": "node scripts/make-perf-db.cjs",
+    "perf:bench": "node scripts/bench.cjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1149.0",
