@@ -93,7 +93,7 @@ Listing expiry is computed from `expiresAt`, moderator takedowns are recorded in
 | Spam and floods | Per-route throttles on writes; global per-IP limit |
 | Forged client IPs | `X-Forwarded-For` is honoured only from `TRUST_PROXY` hops |
 | A stolen session token | 15-minute access tokens; refresh tokens rotate, and a reused old one ends its session; "sign out everywhere" invalidates every token at once |
-| SMS pumping (bots texting premium numbers to run up the bill) | Per-number code limits, a daily count with an admin alert, and an optional hard cap |
+| SMS pumping (bots texting premium numbers to run up the bill) | Per-number code limits, a daily count with an admin alert, and an optional hard cap. Codes a signed-in account sends to other numbers (a shop's new WhatsApp number) are capped at 5 a day per account, whatever the numbers |
 | Photos revealing where someone lives | Every public photo is re-encoded with all metadata, GPS included, removed |
 | Decompression bombs | Images over 40 megapixels are refused before decoding |
 | Personal data in error reports | Sentry reports are scrubbed of cookies, headers, bodies and query strings; phones masked |

@@ -12,6 +12,13 @@ const CODE_TTL_SECONDS = 5 * 60;
 const MAX_ATTEMPTS = 5;
 const RESEND_COOLDOWN_SECONDS = 30;
 const MAX_CODES_PER_HOUR = 5;
+/**
+ * Codes one account can have sent to numbers that aren't its own (a shop's new
+ * WhatsApp number) per 24 hours. The per-number limits don't help when every
+ * request names a different number: without this, one shop could text
+ * premium-rate numbers on Sokoni's bill (SMS pumping).
+ */
+export const MAX_CODES_FOR_OTHERS_PER_DAY = 5;
 
 /** Short, says who it's from, and warns against passing it on (the commonest takeover trick). */
 export function otpText(purpose: OtpPurpose, code: string): string {
@@ -40,7 +47,16 @@ export class OtpService {
     return createHmac('sha256', this.config.get('JWT_SECRET', { infer: true })).update(code).digest('hex');
   }
 
-  async issue(phone: string, purpose: OtpPurpose): Promise<{ expiresInSeconds: number; devCode?: string }> {
+  /** `requestedBy`: the signed-in account asking, when the code goes to a number other than its own. */
+  async issue(phone: string, purpose: OtpPurpose, requestedBy?: string): Promise<{ expiresInSeconds: number; devCode?: string }> {
+    if (requestedBy) {
+      const today = await this.prisma.otpCode.count({
+        where: { requestedById: requestedBy, purpose, createdAt: { gt: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+      });
+      if (today >= MAX_CODES_FOR_OTHERS_PER_DAY) {
+        throw new TooManyRequestsException(`You've asked for ${MAX_CODES_FOR_OTHERS_PER_DAY} confirmation codes today. Try again tomorrow.`);
+      }
+    }
     const recent = await this.prisma.otpCode.findFirst({
       where: { phone, purpose, createdAt: { gt: new Date(Date.now() - RESEND_COOLDOWN_SECONDS * 1000) } },
     });
@@ -54,7 +70,7 @@ export class OtpService {
 
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const row = await this.prisma.otpCode.create({
-      data: { phone, purpose, codeHash: this.hash(code), expiresAt: new Date(Date.now() + CODE_TTL_SECONDS * 1000) },
+      data: { phone, purpose, codeHash: this.hash(code), expiresAt: new Date(Date.now() + CODE_TTL_SECONDS * 1000), requestedById: requestedBy },
     });
 
     try {

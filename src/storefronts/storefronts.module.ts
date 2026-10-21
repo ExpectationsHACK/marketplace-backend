@@ -361,7 +361,7 @@ export class StorefrontsService {
     if (!(await this.needsConfirmation(user, id, number))) {
       throw new BadRequestException({ code: 'NO_CONFIRMATION_NEEDED', message: 'This number is already confirmed: save it directly.' });
     }
-    const sent = await this.otp.issue(number, 'CONFIRM_WHATSAPP');
+    const sent = await this.otp.issue(number, 'CONFIRM_WHATSAPP', user.id);
     return { sent: true, whatsappNumber: number, ...sent };
   }
 
@@ -525,6 +525,7 @@ export class StorefrontsController {
   /** Step 1 of moving the shop's WhatsApp number: text a code to the new one. */
   @Post(':id/whatsapp/request')
   @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @RequireAuth()
   @ApiBearerAuth()
   requestWhatsApp(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: WhatsAppChangeDto) {

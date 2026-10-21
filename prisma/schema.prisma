@@ -381,8 +381,12 @@ model OtpCode {
   expiresAt  DateTime
   consumedAt DateTime?
   createdAt  DateTime   @default(now())
+  /// Who asked, when a signed-in person asks for a code to a number other than their own (a shop's new
+  /// WhatsApp number): caps how many different numbers one account can have texted.
+  requestedById String?
 
   @@index([phone, purpose, createdAt])
+  @@index([requestedById, purpose, createdAt])
 }
 
 model Report {

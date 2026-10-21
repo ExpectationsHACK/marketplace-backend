@@ -928,3 +928,15 @@ describe('category counts', () => {
     expect(await count()).toBe(before);
   });
 });
+
+describe('SMS pumping through WhatsApp-number changes', () => {
+  it('caps the confirmation codes one account can send to other numbers in a day', async () => {
+    const seller = await signIn('+256 790 000 130', 'Pumping Seller');
+    const shop = (await api().post('/api/storefronts').set(bearer(seller.token)).send({ name: 'Pump Test Shop', whatsappNumber: '+256 790 000 130', category: 'General', city: 'Kampala' }).expect(201)).body;
+    const ask = (n: number) => api().post(`/api/storefronts/${shop.id}/whatsapp/request`).set(bearer(seller.token)).send({ whatsappNumber: `+256 791 000 ${String(100 + n)}` });
+    // Each request names a different number, so the per-number limits never trigger.
+    for (let n = 0; n < 5; n++) await ask(n).expect(200);
+    const sixth = await ask(5).expect(429);
+    expect(sixth.body.message).toMatch(/5 confirmation codes today/);
+  });
+});
