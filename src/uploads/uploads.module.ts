@@ -5,7 +5,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { memoryStorage } from 'multer';
-import { RequireAuth } from '../common/auth.js';
+import { CurrentUser, RequireAuth, type AuthUser } from '../common/auth.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { FileStore, MAX_UPLOAD_BYTES } from './file-store.js';
 
@@ -15,7 +15,10 @@ export const singleFile = FileInterceptor('file', { storage: memoryStorage(), li
 @ApiTags('uploads')
 @Controller('uploads')
 export class UploadsController {
-  constructor(private readonly files: FileStore) {}
+  constructor(
+    private readonly files: FileStore,
+    private readonly prisma: PrismaService,
+  ) {}
 
   /**
    * Upload one public photo (JPEG, PNG or WebP, max 5 MB) as multipart field
@@ -31,9 +34,12 @@ export class UploadsController {
   @ApiConsumes('multipart/form-data')
   @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
   @UseInterceptors(singleFile)
-  async upload(@UploadedFile() file?: Express.Multer.File) {
+  async upload(@CurrentUser() user: AuthUser, @UploadedFile() file?: Express.Multer.File) {
     if (!file) throw new BadRequestException('Attach the file as multipart field "file"');
-    return this.files.savePublicImage(file.buffer);
+    const { fingerprint, ...saved } = await this.files.savePublicImage(file.buffer);
+    // Kept for staff tools (duplicate and spam listings); never returned.
+    await this.prisma.photoFingerprint.create({ data: { path: saved.path, hash: fingerprint, uploaderId: user.id } });
+    return saved;
   }
 }
 

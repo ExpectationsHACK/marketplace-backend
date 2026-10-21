@@ -52,6 +52,11 @@ export interface Env {
   SMS_COST_CURRENCY: string;
   /** Optional: alerts are also POSTed here as JSON `{ text }` (Slack-compatible). */
   SMS_ALERT_WEBHOOK_URL: string;
+  /** Web push (VAPID) keys: `npx web-push generate-vapid-keys`. Both empty turns push off. */
+  VAPID_PUBLIC_KEY: string;
+  VAPID_PRIVATE_KEY: string;
+  /** Who push services contact about our pushes: a mailto: or https: URL. */
+  VAPID_SUBJECT: string;
 }
 
 export function validateEnv(raw: Record<string, unknown>): Env {
@@ -102,6 +107,12 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     return typeof raw[key] === 'string' ? (raw[key] as string) : '';
   };
 
+  const vapidPublic = str('VAPID_PUBLIC_KEY', '');
+  const vapidPrivate = str('VAPID_PRIVATE_KEY', '');
+  if (Boolean(vapidPublic) !== Boolean(vapidPrivate)) errors.push('VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY go together: set both, or neither');
+  const vapidSubject = str('VAPID_SUBJECT', '');
+  if (vapidPublic && !/^(mailto:|https:\/\/)/.test(vapidSubject)) errors.push('VAPID_SUBJECT must be a mailto: or https:// URL when push is on');
+
   const env: Env = {
     NODE_ENV: nodeEnv,
     PORT: port,
@@ -137,6 +148,9 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     SMS_UNIT_COST: unitCost,
     SMS_COST_CURRENCY: str('SMS_COST_CURRENCY', 'USD'),
     SMS_ALERT_WEBHOOK_URL: webhook,
+    VAPID_PUBLIC_KEY: vapidPublic,
+    VAPID_PRIVATE_KEY: vapidPrivate,
+    VAPID_SUBJECT: vapidSubject,
   };
 
   // Documents inside the public folder would be served to anyone.

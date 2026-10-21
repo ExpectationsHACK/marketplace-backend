@@ -17,6 +17,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsEmail, IsIn, IsOptional, IsString, Length, Matches, ValidateIf } from 'class-validator';
+import { LOCALES, type Locale } from '../common/i18n.js';
 import { CurrentUser, RequireAuth, type AuthUser } from '../common/auth.js';
 import { IMAGE_URL_PATTERN } from '../common/dto.js';
 import { isUniqueViolation } from '../common/errors.js';
@@ -63,6 +64,11 @@ export class UpdateMeDto {
   @Matches(IMAGE_URL_PATTERN, { message: 'avatarUrl must be a path returned by POST /uploads' })
   avatarUrl?: string | null;
 
+  /** Interface language (also used for notifications and push). */
+  @IsOptional()
+  @IsIn(LOCALES)
+  locale?: Locale;
+
   // No responseTime: buyers read it as a trust signal, so a person can't write their own.
 }
 
@@ -101,7 +107,7 @@ export class MeService {
     try {
       const row = await this.prisma.user.update({
         where: { id: user.id },
-        data: { name: dto.name?.trim(), email: dto.email === null ? null : dto.email?.toLowerCase(), avatarUrl: dto.avatarUrl },
+        data: { name: dto.name?.trim(), email: dto.email === null ? null : dto.email?.toLowerCase(), avatarUrl: dto.avatarUrl, locale: dto.locale },
       });
       return toMe(row);
     } catch (error) {

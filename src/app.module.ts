@@ -22,6 +22,9 @@ import { AlertsModule } from './alerts/alerts.module.js';
 import { ShopStatsModule } from './storefronts/stats.module.js';
 import { RealtimeModule } from './realtime/realtime.module.js';
 import { SmsModule } from './sms/sms.module.js';
+import { PushModule } from './push/push.module.js';
+import { AccountModule } from './account/account.module.js';
+import { StaffModule } from './staff/staff.module.js';
 
 @Module({
   imports: [
@@ -58,6 +61,9 @@ import { SmsModule } from './sms/sms.module.js';
     ShopStatsModule,
     RealtimeModule,
     SmsModule,
+    PushModule,
+    AccountModule,
+    StaffModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: SentryGlobalFilter },

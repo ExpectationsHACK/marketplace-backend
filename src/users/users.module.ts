@@ -64,6 +64,8 @@ export interface ReviewDto {
   comment?: string;
   createdAt: string;
   from: SellerSummary;
+  /** The reviewer bought from this seller: the seller marked a listing sold to them. */
+  verifiedPurchase: boolean;
   /** The reviewed person's public answer. */
   reply?: { body: string; at: string };
 }
@@ -89,13 +91,13 @@ export class UsersService {
   ) {}
 
   private async exists(id: string) {
-    const found = await this.prisma.user.count({ where: { id } });
+    const found = await this.prisma.user.count({ where: { id, deletedAt: null } });
     if (!found) throw new NotFoundException('User not found');
   }
 
   async profile(id: string): Promise<ProfileDto> {
     const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user) throw new NotFoundException('User not found');
+    if (!user || user.deletedAt) throw new NotFoundException('User not found');
     const [agg, sellers, trust] = await Promise.all([
       this.prisma.review.aggregate({ where: { toUserId: id }, _avg: { rating: true }, _count: true }),
       sellerIdsAmong(this.prisma, [id]),
@@ -140,6 +142,7 @@ export class UsersService {
       comment: r.comment ?? undefined,
       createdAt: r.createdAt.toISOString(),
       from: toSeller(r.from),
+      verifiedPurchase: r.verifiedPurchase,
       reply: r.reply && r.repliedAt ? { body: r.reply, at: r.repliedAt.toISOString() } : undefined,
     }));
   }
@@ -182,7 +185,14 @@ export class UsersService {
     }
     try {
       await this.prisma.review.create({
-        data: { fromUserId: author.id, toUserId, rating: dto.rating, comment: dto.comment?.trim() },
+        data: {
+          fromUserId: author.id,
+          toUserId,
+          rating: dto.rating,
+          comment: dto.comment?.trim(),
+          // Only the seller can make this true, by marking a listing sold to the reviewer.
+          verifiedPurchase: (await this.prisma.listing.count({ where: { sellerId: toUserId, soldToId: author.id } })) > 0,
+        },
       });
     } catch (error) {
       if (isUniqueViolation(error)) throw new ConflictException('You have already reviewed this seller');

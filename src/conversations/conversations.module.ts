@@ -37,6 +37,8 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { TrustService } from '../trust/trust.module.js';
 import { RealtimeService } from '../realtime/realtime.module.js';
 import { isRecordGone } from '../common/errors.js';
+import { PushService, type PushPayload } from '../push/push.module.js';
+import { formatWhen, t, zoneForCountry } from '../common/i18n.js';
 
 export class OpenConversationDto {
   /** The other person (usually the seller). */
@@ -72,6 +74,27 @@ export class AnswerOfferDto {
   @IsIn(['ACCEPTED', 'DECLINED', 'WITHDRAWN'])
   status: 'ACCEPTED' | 'DECLINED' | 'WITHDRAWN';
 }
+
+export class ProposeMeetupDto {
+  /** When, as an ISO date-time: at least 15 minutes from now, within 60 days. */
+  @IsDateString()
+  at: string;
+
+  /** Where: a public place both people can find ("Ikeja City Mall, main entrance"). */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  place: string;
+}
+
+export class AnswerMeetupDto {
+  /** ACCEPTED or DECLINED by the other person; CANCELLED by either, before or after it was accepted. */
+  @IsIn(['ACCEPTED', 'DECLINED', 'CANCELLED'])
+  status: 'ACCEPTED' | 'DECLINED' | 'CANCELLED';
+}
+
+const MEETUP_MIN_LEAD_MS = 15 * 60 * 1000;
+const MEETUP_MAX_AHEAD_MS = 60 * 24 * 60 * 60 * 1000;
 
 /** A message id chosen up front, so one batch can write the message and point its chat at it. */
 const newMessageId = () => `m${randomBytes(12).toString('hex')}`;
@@ -132,7 +155,24 @@ export class ConversationsService {
     private readonly prisma: PrismaService,
     private readonly trust: TrustService,
     private readonly realtime: RealtimeService,
+    private readonly push: PushService,
   ) {}
+
+  /**
+   * Push to the other person in the chat (never the one who acted), in their language.
+   * Tapping it opens the chat. Fire and forget.
+   */
+  private async pushToOther(conversationId: string, actorId: string, build: (locale: string, actorName: string) => Omit<PushPayload, 'href' | 'tag'>) {
+    const conversation = await this.prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: { listingId: true, participants: { select: { userId: true, user: { select: { name: true } } } } },
+    });
+    if (!conversation) return;
+    const actor = conversation.participants.find((p) => p.userId === actorId);
+    const others = conversation.participants.filter((p) => p.userId !== actorId).map((p) => p.userId);
+    const query = new URLSearchParams({ with: actorId, ...(conversation.listingId ? { listing: conversation.listingId } : {}) });
+    await this.push.send(others, (person) => ({ ...build(person.locale, actor?.user.name ?? ''), href: `/messages?${query}`, tag: `chat-${conversationId}` }));
+  }
 
   /** Both people (the sender's other tabs and devices too) hear that this chat changed. */
   private async announce(conversationId: string) {
@@ -175,7 +215,7 @@ export class ConversationsService {
         lastMessage: last ? toMessage(last) : undefined,
         lastMessageAt: c.lastMessageAt.toISOString(),
         unread: Boolean(last && last.senderId !== userId && (!me?.lastReadAt || me.lastReadAt < last.createdAt)),
-        canReply: !iBlocked.has(other.userId) && !blockedMe.has(other.userId),
+        canReply: !iBlocked.has(other.userId) && !blockedMe.has(other.userId) && !other.user.deletedAt,
         blockedByMe: iBlocked.has(other.userId),
       };
     });
@@ -183,6 +223,8 @@ export class ConversationsService {
 
   /** Either way round: a block stops the conversation for both. */
   private async assertNotBlocked(a: string, b: string) {
+    const other = await this.prisma.user.findUnique({ where: { id: b }, select: { deletedAt: true } });
+    if (other?.deletedAt) throw new ForbiddenException('This person deleted their account');
     const block = await this.prisma.block.findFirst({
       where: { OR: [{ blockerId: a, blockedId: b }, { blockerId: b, blockedId: a }] },
       select: { blockerId: true },
@@ -280,6 +322,7 @@ export class ConversationsService {
     // A reply moves the sender's reply speed; a new prompt moves the other person's.
     const people = await this.announce(id);
     void this.trust.refresh(...people);
+    void this.pushToOther(id, user.id, (_, name) => ({ title: name, body }));
     return toMessage(message);
   }
 
@@ -323,6 +366,7 @@ export class ConversationsService {
       }),
     ]);
     await this.announce(id);
+    void this.pushToOther(id, user.id, (locale, name) => ({ title: t(locale, 'pushOffer', { name, amount: money(dto.amount, listing.currency) }), body: listing.title }));
     return toMessage(message);
   }
 
@@ -373,7 +417,106 @@ export class ConversationsService {
     });
     if (dto.status !== 'WITHDRAWN') void this.trust.refresh(user.id, offer.senderId);
     await this.announce(id);
+    if (dto.status !== 'WITHDRAWN') {
+      const key = dto.status === 'ACCEPTED' ? 'pushOfferAccepted' : 'pushOfferDeclined';
+      void this.pushToOther(id, user.id, (locale, name) => ({ title: t(locale, key, { name, amount }), body: '' }));
+    }
     return toMessage(updated);
+  }
+
+  /**
+   * Suggest a time and a public place to meet. Either person can; a new
+   * suggestion cancels one still waiting for an answer. Sokoni doesn't verify
+   * the place: the chat shows safety tips beside every meet-up.
+   */
+  async proposeMeetup(user: AuthUser, id: string, dto: ProposeMeetupDto): Promise<MessageDto> {
+    await this.assertParticipant(user, id);
+    const at = new Date(dto.at);
+    const ahead = at.getTime() - Date.now();
+    if (ahead < MEETUP_MIN_LEAD_MS) throw new BadRequestException('Pick a time at least 15 minutes from now');
+    if (ahead > MEETUP_MAX_AHEAD_MS) throw new BadRequestException('Pick a time within the next 60 days');
+    const place = dto.place.trim().replace(/\s+/g, ' ');
+    if (place.length < 3) throw new BadRequestException('Say where to meet');
+    const other = await this.prisma.conversationParticipant.findFirst({ where: { conversationId: id, userId: { not: user.id } }, select: { userId: true } });
+    if (other) await this.assertNotBlocked(user.id, other.userId);
+    const zone = await this.zoneOf(id);
+
+    const now = new Date();
+    const messageId = newMessageId();
+    const [, message] = await this.prisma.$transaction([
+      this.prisma.message.updateMany({ where: { conversationId: id, meetupStatus: 'PROPOSED' }, data: { meetupStatus: 'CANCELLED' } }),
+      this.prisma.message.create({
+        data: {
+          id: messageId,
+          conversationId: id,
+          senderId: user.id,
+          body: `Suggested meeting: ${formatWhen(at, 'en', zone)}, ${place}`,
+          meetupAt: at,
+          meetupPlace: place,
+          meetupStatus: 'PROPOSED',
+          createdAt: now,
+        },
+      }),
+      this.prisma.conversation.update({ where: { id }, data: { lastMessageAt: now, lastMessageId: messageId } }),
+      this.prisma.conversationParticipant.update({
+        where: { conversationId_userId: { conversationId: id, userId: user.id } },
+        data: { lastReadAt: now },
+      }),
+    ]);
+    await this.announce(id);
+    void this.pushToOther(id, user.id, (locale, name) => ({ title: t(locale, 'pushMeetup', { name, when: formatWhen(at, locale, zone), place }), body: '' }));
+    return toMessage(message);
+  }
+
+  /**
+   * The other person accepts or declines a suggested meet-up; either person can
+   * cancel one (proposed or accepted). Each answer also posts a message.
+   */
+  async answerMeetup(user: AuthUser, id: string, messageId: string, dto: AnswerMeetupDto): Promise<MessageDto> {
+    await this.assertParticipant(user, id);
+    const meetup = await this.prisma.message.findFirst({ where: { id: messageId, conversationId: id, meetupAt: { not: null } } });
+    if (!meetup || !meetup.meetupAt || !meetup.meetupStatus) throw new NotFoundException('Meet-up not found');
+    const meetupAt = meetup.meetupAt;
+    const from = meetup.meetupStatus;
+    if (dto.status === 'CANCELLED') {
+      if (from !== 'PROPOSED' && from !== 'ACCEPTED') throw new BadRequestException('This meet-up is no longer on');
+    } else {
+      if (meetup.senderId === user.id) throw new ForbiddenException("You can't answer your own suggestion");
+      if (from !== 'PROPOSED') throw new BadRequestException('This meet-up has already been answered');
+      await this.assertNotBlocked(user.id, meetup.senderId);
+    }
+    const zone = await this.zoneOf(id);
+    const place = meetup.meetupPlace ?? '';
+    const bodies = { ACCEPTED: `Agreed to meet: ${formatWhen(meetupAt, 'en', zone)}, ${place}`, DECLINED: "Can't make that meet-up.", CANCELLED: 'Cancelled the meet-up.' };
+    const body = bodies[dto.status];
+
+    const now = new Date();
+    const replyId = newMessageId();
+    const [updated] = await this.prisma
+      .$transaction([
+        // Only from the state checked above: two answers racing can't both win.
+        this.prisma.message.update({ where: { id: messageId, meetupStatus: from }, data: { meetupStatus: dto.status } }),
+        this.prisma.message.create({ data: { id: replyId, conversationId: id, senderId: user.id, body, createdAt: now } }),
+        this.prisma.conversation.update({ where: { id }, data: { lastMessageAt: now, lastMessageId: replyId } }),
+        this.prisma.conversationParticipant.update({
+          where: { conversationId_userId: { conversationId: id, userId: user.id } },
+          data: { lastReadAt: now },
+        }),
+      ])
+      .catch((error: unknown) => {
+        if (isRecordGone(error)) throw new BadRequestException('This meet-up has already been answered');
+        throw error;
+      });
+    await this.announce(id);
+    const key = dto.status === 'ACCEPTED' ? 'pushMeetupAccepted' : 'pushMeetupDeclined';
+    void this.pushToOther(id, user.id, (locale, name) => ({ title: t(locale, key, { name, when: formatWhen(meetupAt, locale, zone), place }), body: '' }));
+    return toMessage(updated);
+  }
+
+  /** Meet-up times read in the chat's listing's country (else West Africa Time). */
+  private async zoneOf(conversationId: string) {
+    const row = await this.prisma.conversation.findUnique({ where: { id: conversationId }, select: { listing: { select: { country: true } } } });
+    return zoneForCountry(row?.listing?.country);
   }
 
   async markRead(user: AuthUser, id: string) {
@@ -433,6 +576,19 @@ export class ConversationsController {
   @Put(':id/offers/:messageId')
   answerOffer(@CurrentUser() user: AuthUser, @Param('id') id: string, @Param('messageId') messageId: string, @Body() dto: AnswerOfferDto) {
     return this.conversations.answerOffer(user, id, messageId, dto);
+  }
+
+  /** Suggest a time and a public place to meet. */
+  @Post(':id/meetups')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  proposeMeetup(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ProposeMeetupDto) {
+    return this.conversations.proposeMeetup(user, id, dto);
+  }
+
+  /** Accept, decline or cancel a meet-up. */
+  @Put(':id/meetups/:messageId')
+  answerMeetup(@CurrentUser() user: AuthUser, @Param('id') id: string, @Param('messageId') messageId: string, @Body() dto: AnswerMeetupDto) {
+    return this.conversations.answerMeetup(user, id, messageId, dto);
   }
 
   @Post(':id/read')

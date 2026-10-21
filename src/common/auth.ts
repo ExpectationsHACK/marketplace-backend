@@ -83,10 +83,11 @@ export class AuthGuard implements CanActivate {
           id: true,
           role: true,
           tokenVersion: true,
+          deletedAt: true,
           ...(payload.sid ? { sessions: { where: { id: payload.sid, revokedAt: null }, select: { id: true } } } : {}),
         },
       });
-      if (!user) throw new UnauthorizedException('Account no longer exists');
+      if (!user || user.deletedAt) throw new UnauthorizedException('Account no longer exists');
       if ((payload.ver ?? 0) !== user.tokenVersion) throw new UnauthorizedException('Signed out everywhere. Sign in again.');
       if (payload.sid && !user.sessions?.length) throw new UnauthorizedException('This device was signed out. Sign in again.');
       req.user = { id: user.id, role: user.role, sessionId: payload.sid };

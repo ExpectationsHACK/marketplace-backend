@@ -35,6 +35,7 @@ function memoryStore(): ObjectStore & { keys: () => string[] } {
   return {
     put: async (key, data) => void objects.set(key, data),
     get: async (key) => (objects.has(key) ? { data: objects.get(key)! } : null),
+    delete: async (key) => void objects.delete(key),
     keys: () => [...objects.keys()],
   };
 }

@@ -1,5 +1,5 @@
-import { GetObjectCommand, NoSuchKey, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { DeleteObjectCommand, GetObjectCommand, NoSuchKey, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 /** Where uploaded bytes live. Keys are generated names (see STORED_NAME), never client input. */
@@ -7,6 +7,8 @@ export interface ObjectStore {
   put(key: string, data: Buffer, contentType: string): Promise<void>;
   /** null when there's no such object. */
   get(key: string): Promise<{ data: Buffer; contentType?: string } | null>;
+  /** Removes the object; a missing one is fine. */
+  delete(key: string): Promise<void>;
 }
 
 /** A folder on this server: fine for one machine, lost with it. */
@@ -28,6 +30,10 @@ export class DiskStore implements ObjectStore {
     } catch {
       return null;
     }
+  }
+
+  async delete(key: string): Promise<void> {
+    await rm(join(this.dir, key), { force: true });
   }
 }
 
@@ -77,5 +83,10 @@ export class S3Store implements ObjectStore {
       }
       throw error;
     }
+  }
+
+  async delete(key: string): Promise<void> {
+    // S3 answers 204 for a missing key too.
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: this.prefix + key }));
   }
 }

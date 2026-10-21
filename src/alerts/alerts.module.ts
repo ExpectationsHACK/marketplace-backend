@@ -19,13 +19,14 @@ import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { CurrentUser, RequireAuth, type AuthUser } from '../common/auth.js';
-import { CATEGORY_META } from '../common/categories.js';
 import { liveListingWhere } from '../common/mappers.js';
 import { listingTextWhere, tokenize } from '../common/text-search.js';
 import { Category, type NotificationKind } from '../generated/prisma/enums.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RealtimeService } from '../realtime/realtime.module.js';
+import { PushService } from '../push/push.module.js';
+import { categoryLabel, t } from '../common/i18n.js';
 
 const MAX_SAVED_SEARCHES = 20;
 
@@ -88,10 +89,18 @@ export interface NotificationView {
 const money = (amount: number, currency: string) => `${currency} ${amount.toLocaleString('en-US')}`;
 
 /** What the person will recognise: “iphone” in For Sale, Lagos. */
-export function savedSearchLabel(s: { q: string; category?: Category | null; city?: string | null }): string {
-  const what = s.q.trim() ? `“${s.q.trim()}”` : 'New listings';
-  const where = [s.category ? CATEGORY_META[s.category].label : null, s.city].filter(Boolean).join(', ');
-  return where ? `${what} in ${where}` : what;
+export function savedSearchLabel(s: { q: string; category?: Category | null; city?: string | null }, locale = 'en'): string {
+  const what = s.q.trim() ? `“${s.q.trim()}”` : t(locale, 'newListings');
+  const where = [s.category ? categoryLabel(locale, s.category) : null, s.city].filter(Boolean).join(', ');
+  return where ? t(locale, 'labelIn', { what, where }) : what;
+}
+
+/** A notification for one person; title and body are written in their language. */
+interface Outgoing {
+  userId: string;
+  kind: NotificationKind;
+  href: string;
+  text: (locale: string) => { title: string; body: string };
 }
 
 /**
@@ -106,12 +115,24 @@ export class AlertsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeService,
+    private readonly push: PushService,
   ) {}
 
-  private async notify(data: { userId: string; kind: NotificationKind; title: string; body: string; href: string }[]) {
-    if (!data.length) return { count: 0 };
+  /** Stores each notification in its reader's language, tells their open tabs, and pushes it to their devices. */
+  async notify(items: Outgoing[]) {
+    if (!items.length) return { count: 0 };
+    const people = await this.prisma.user.findMany({ where: { id: { in: [...new Set(items.map((i) => i.userId))] } }, select: { id: true, locale: true } });
+    const localeOf = new Map(people.map((p) => [p.id, p.locale]));
+    const data = items
+      .filter((i) => localeOf.has(i.userId))
+      .map((i) => ({ userId: i.userId, kind: i.kind, href: i.href, ...i.text(localeOf.get(i.userId)!) }));
     const result = await this.prisma.notification.createMany({ data });
     this.realtime.notify(data.map((n) => n.userId), { type: 'notification' });
+    const byUser = new Map(data.map((n) => [n.userId, n]));
+    void this.push.send(byUser.keys(), (person) => {
+      const n = byUser.get(person.id);
+      return n ? { title: n.title, body: n.body, href: n.href, tag: `${n.kind}-${n.href}` } : null;
+    });
     return result;
   }
 
@@ -136,8 +157,10 @@ export class AlertsService {
         [...once.values()].map((s) => ({
           userId: s.userId,
           kind: 'NEW_MATCH' as const,
-          title: `New for ${savedSearchLabel(s)}`,
-          body: `${listing.title}${listing.price !== null ? ` · ${money(listing.price, listing.currency)}` : ''} · ${listing.city}`,
+          text: (locale: string) => ({
+            title: t(locale, 'newFor', { label: savedSearchLabel(s, locale) }),
+            body: `${listing.title}${listing.price !== null ? ` · ${money(listing.price, listing.currency)}` : ''} · ${listing.city}`,
+          }),
           href: `/listing/${listingId}`,
         })),
       );
@@ -157,13 +180,33 @@ export class AlertsService {
         savers.map(({ userId }) => ({
           userId,
           kind: 'PRICE_DROP' as const,
-          title: `Price drop: ${listing.title}`,
-          body: `Now ${money(after, listing.currency)}, was ${money(before, listing.currency)}.`,
+          text: (locale: string) => ({
+            title: t(locale, 'priceDropTitle', { title: listing.title }),
+            body: t(locale, 'priceDropBody', { now: money(after, listing.currency), was: money(before, listing.currency) }),
+          }),
           href: `/listing/${listingId}`,
         })),
       );
     } catch (error) {
       this.logger.error(`Price-drop alerts failed for ${listingId}`, error as Error);
+    }
+  }
+
+  /** The seller marked a listing sold to this buyer: invite a (verified-purchase) review. */
+  async soldTo(listingId: string) {
+    try {
+      const listing = await this.prisma.listing.findUnique({ where: { id: listingId }, select: { title: true, sellerId: true, soldToId: true, seller: { select: { name: true } } } });
+      if (!listing?.soldToId) return;
+      await this.notify([
+        {
+          userId: listing.soldToId,
+          kind: 'SOLD_TO_YOU',
+          href: `/profile/${listing.sellerId}?review=1`,
+          text: (locale) => ({ title: t(locale, 'soldToYouTitle', { seller: listing.seller.name, title: listing.title }), body: t(locale, 'soldToYouBody') }),
+        },
+      ]);
+    } catch (error) {
+      this.logger.error(`Sold-to notification failed for ${listingId}`, error as Error);
     }
   }
 

@@ -211,6 +211,23 @@ export class UpdateListingDto {
   status?: 'ACTIVE' | 'SOLD' | 'REMOVED';
 }
 
+export class MarkSoldDto {
+  /** Who bought it: someone who chatted with you about this listing (GET /listings/:id/buyers). Omit if it sold elsewhere. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  buyerId?: string;
+}
+
+export interface BuyerCandidate {
+  id: string;
+  name: string;
+  avatarUrl?: string;
+  verified: boolean;
+  /** When you last exchanged messages about this listing. */
+  lastMessageAt: string;
+}
+
 export class ReportListingDto {
   @IsIn(['scam', 'prohibited', 'wrong-category', 'duplicate', 'offensive', 'other'])
   reason: string;
@@ -386,14 +403,58 @@ export class ListingsService {
         ...(fields.city !== undefined ? { lat: placeOf(fields.city)?.lat ?? null, lng: placeOf(fields.city)?.lng ?? null } : {}),
         // undefined = not sent (keep the price); null = switch to contact for price.
         ...(dto.price !== undefined ? { price: dto.price } : {}),
-        // Relisting a sold or removed item gives it a fresh 30 days.
-        ...(dto.status === 'ACTIVE' ? { expiresAt: new Date(Date.now() + LISTING_TTL_DAYS * 86_400_000) } : {}),
+        // Relisting a sold or removed item gives it a fresh 30 days, and the sale it had fell through.
+        ...(dto.status === 'ACTIVE' ? { expiresAt: new Date(Date.now() + LISTING_TTL_DAYS * 86_400_000), soldToId: null, soldAt: null } : {}),
+        ...(dto.status === 'SOLD' ? { soldAt: new Date() } : {}),
         ...(images ? { images: { deleteMany: {}, create: images.map((url, position) => ({ url, position })) } } : {}),
       },
       include: listingInclude,
     });
     if (dto.price !== undefined) void this.alerts.priceChanged(id, before, row.price);
     invalidateCategoryCounts();
+    return toListing(row);
+  }
+
+  /** People who chatted with the seller about this listing: who it can be marked sold to. Seller only. */
+  async buyers(user: AuthUser, id: string): Promise<BuyerCandidate[]> {
+    if ((await this.access(user, id)) !== 'seller') throw new ForbiddenException('Only the seller can see this');
+    const chats = await this.prisma.conversation.findMany({
+      where: { listingId: id, participants: { some: { userId: user.id } } },
+      orderBy: { lastMessageAt: 'desc' },
+      select: { lastMessageAt: true, participants: { where: { userId: { not: user.id } }, select: { user: { select: { id: true, name: true, avatarUrl: true, verified: true } } } } },
+    });
+    const seen = new Set<string>();
+    const out: BuyerCandidate[] = [];
+    for (const c of chats) {
+      for (const { user: u } of c.participants) {
+        if (seen.has(u.id)) continue;
+        seen.add(u.id);
+        out.push({ id: u.id, name: u.name, ...(u.avatarUrl ? { avatarUrl: u.avatarUrl } : {}), verified: u.verified, lastMessageAt: c.lastMessageAt.toISOString() });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Mark sold, optionally to someone who chatted about it. That buyer is told,
+   * and their review of the seller (now or already written) shows as a
+   * verified purchase. Nothing about payment: the deal happened offline.
+   */
+  async markSold(user: AuthUser, id: string, dto: MarkSoldDto): Promise<ListingDto> {
+    if ((await this.access(user, id)) !== 'seller') throw new ForbiddenException('Only the seller can mark this sold');
+    if (dto.buyerId !== undefined && !(await this.buyers(user, id)).some((b) => b.id === dto.buyerId)) {
+      throw new BadRequestException('Pick someone who chatted with you about this listing');
+    }
+    const [row] = await this.prisma.$transaction([
+      this.prisma.listing.update({
+        where: { id },
+        data: { status: 'SOLD', soldAt: new Date(), soldToId: dto.buyerId ?? null },
+        include: listingInclude,
+      }),
+      ...(dto.buyerId ? [this.prisma.review.updateMany({ where: { fromUserId: dto.buyerId, toUserId: user.id }, data: { verifiedPurchase: true } })] : []),
+    ]);
+    invalidateCategoryCounts();
+    if (dto.buyerId) void this.alerts.soldTo(id);
     return toListing(row);
   }
 
@@ -461,6 +522,23 @@ export class ListingsController {
   @ApiBearerAuth()
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateListingDto) {
     return this.listings.update(user, id, dto);
+  }
+
+  /** People who chatted with you about this listing, to mark it sold to one of them. */
+  @Get(':id/buyers')
+  @RequireAuth()
+  @ApiBearerAuth()
+  buyers(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.listings.buyers(user, id);
+  }
+
+  /** Mark sold, optionally to a buyer you chatted with (their review becomes a verified purchase). */
+  @Post(':id/sold')
+  @HttpCode(200)
+  @RequireAuth()
+  @ApiBearerAuth()
+  markSold(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: MarkSoldDto) {
+    return this.listings.markSold(user, id, dto);
   }
 
   @Post(':id/renew')

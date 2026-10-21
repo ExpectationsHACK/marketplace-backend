@@ -61,6 +61,8 @@ export interface MeUser extends PublicUser {
   phone: string;
   email?: string;
   phoneVerified: boolean;
+  /** Interface language: en, fr or sw. */
+  locale: string;
 }
 
 export interface ListingDto {
@@ -126,6 +128,8 @@ export interface MessageDto {
   warnings?: ScamSignal[];
   /** Present when this message is an offer on the chat's listing. */
   offer?: { amount: number; currency: string; status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'WITHDRAWN' };
+  /** Present when this message suggests a meet-up: when (ISO) and where. */
+  meetup?: { at: string; place: string; status: 'PROPOSED' | 'ACCEPTED' | 'DECLINED' | 'CANCELLED' };
 }
 
 export interface Page<T> {
@@ -155,7 +159,7 @@ export function toPublicUser(u: UserRow, showPhone: boolean): PublicUser {
 }
 
 export function toMe(u: UserRow): MeUser {
-  return { ...toPublicUser(u, true), phone: u.phone, email: opt(u.email), phoneVerified: u.phoneVerified };
+  return { ...toPublicUser(u, true), phone: u.phone, email: opt(u.email), phoneVerified: u.phoneVerified, locale: u.locale };
 }
 
 /** An ACTIVE listing past its expiry reads as EXPIRED without a background job. */
@@ -229,6 +233,7 @@ export function toMessage(m: MessageRow): MessageDto {
     createdAt: m.createdAt.toISOString(),
     ...(warnings.length ? { warnings } : {}),
     ...(m.offerAmount !== null && m.offerStatus ? { offer: { amount: m.offerAmount, currency: m.offerCurrency ?? '', status: m.offerStatus } } : {}),
+    ...(m.meetupAt && m.meetupStatus ? { meetup: { at: m.meetupAt.toISOString(), place: m.meetupPlace ?? '', status: m.meetupStatus } } : {}),
   };
 }
 

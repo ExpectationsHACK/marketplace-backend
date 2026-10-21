@@ -84,10 +84,23 @@ export class FileStore {
     const refusal = 'Upload a JPEG, PNG or WebP photo';
     const kind = sniff(buf);
     if (!kind || kind.ext === 'pdf') throw new UnsupportedMediaTypeException(refusal);
-    const { full, thumb } = await this.decode(() => processPhoto(buf), refusal);
+    const { full, thumb, fingerprint } = await this.decode(() => processPhoto(buf), refusal);
     const id = randomUUID();
     await Promise.all([this.publicStore.put(`${id}.webp`, full, 'image/webp'), this.publicStore.put(`${id}-480.webp`, thumb, 'image/webp')]);
-    return { path: `/uploads/${id}.webp`, thumbnailPath: `/uploads/${id}-480.webp`, mimeType: 'image/webp', size: full.length };
+    return { path: `/uploads/${id}.webp`, thumbnailPath: `/uploads/${id}-480.webp`, mimeType: 'image/webp', size: full.length, fingerprint };
+  }
+
+  /** Deletes a public photo and its thumbnail, given its stored path (/uploads/<name>). Anything else is ignored. */
+  async removePublic(path: string) {
+    const name = path.replace(/^\/uploads\//, '');
+    if (!PUBLIC_NAME.test(name)) return;
+    const base = name.replace(/(-480)?\.(jpg|png|webp)$/, '');
+    await Promise.all([this.publicStore.delete(name), this.publicStore.delete(`${base}-480.webp`)]);
+  }
+
+  /** Deletes a private document by its storage key. */
+  async removePrivate(key: string) {
+    if (STORED_NAME.test(key)) await this.privateStore.delete(key);
   }
 
   async readPublic(name: string): Promise<{ data: Buffer; mimeType: string }> {

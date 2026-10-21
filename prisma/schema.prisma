@@ -72,24 +72,26 @@ enum OtpPurpose {
 }
 
 model User {
-  id            String   @id @default(cuid())
+  id            String    @id @default(cuid())
   name          String
   /// E.164-ish, digits and a leading "+". Public: it is the seller's WhatsApp contact.
-  phone         String   @unique
-  email         String?  @unique
+  phone         String    @unique
+  email         String?   @unique
   avatarUrl     String?
   /// Identity verified (ID + selfie approved). Shown as the blue rosette.
-  verified      Boolean  @default(false)
-  phoneVerified Boolean  @default(false)
+  verified      Boolean   @default(false)
+  phoneVerified Boolean   @default(false)
   /// 0–100, shown as the trust ring. Computed (src/trust/trust.ts), never written by its owner.
-  trustScore    Int      @default(50)
-  role          Role     @default(USER)
+  trustScore    Int       @default(50)
+  role          Role      @default(USER)
   /// Computed from real replies, e.g. "usually replies within an hour"; null until there are enough.
   responseTime  String?
   /// Bumped by "sign out everywhere": access tokens carry it, and older ones stop working at once.
-  tokenVersion  Int      @default(0)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  tokenVersion  Int       @default(0)
+  /// Set when the person deleted their account: the row stays (as "Deleted account") so chat partners keep their history; everything personal is erased.
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   sessions          Session[]
   storefront        Storefront?
@@ -108,6 +110,11 @@ model User {
   recentViews       RecentView[]
   verification      Verification?
   reports           Report[]
+  pushSubscriptions PushSubscription[]
+  /// Listings this person bought ("mark sold to this buyer"): what makes their review a verified purchase.
+  bought            Listing[]                 @relation("SoldTo")
+  /// Their interface language (en, fr, sw); also the language of their push notifications.
+  locale            String                    @default("en")
 
   @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "User_name_trgm_idx")
 }
@@ -204,6 +211,10 @@ model Listing {
   expiresAt   DateTime?
   /// Set when a moderator removes the listing; the seller can't relist or edit it while set.
   takenDownAt DateTime?
+  /// Who bought it, when the seller marked it sold to someone they chatted with. Makes that buyer's review a verified purchase.
+  soldToId    String?
+  soldTo      User?         @relation("SoldTo", fields: [soldToId], references: [id], onDelete: SetNull)
+  soldAt      DateTime?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
@@ -217,6 +228,7 @@ model Listing {
   @@index([status, createdAt, expiresAt])
   @@index([category, status, createdAt, expiresAt])
   @@index([sellerId])
+  @@index([soldToId])
   @@index([city])
   @@index([lat, lng])
   /// Search: substring and typo-tolerant matches (pg_trgm).
@@ -235,17 +247,19 @@ model ListingImage {
 }
 
 model Review {
-  id         String    @id @default(cuid())
-  fromUserId String
-  from       User      @relation("ReviewFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
-  toUserId   String
-  to         User      @relation("ReviewTo", fields: [toUserId], references: [id], onDelete: Cascade)
-  rating     Int
-  comment    String?
+  id               String    @id @default(cuid())
+  fromUserId       String
+  from             User      @relation("ReviewFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUserId         String
+  to               User      @relation("ReviewTo", fields: [toUserId], references: [id], onDelete: Cascade)
+  rating           Int
+  comment          String?
+  /// The reviewer bought from this seller: a listing the seller marked sold to them. Set by the server only.
+  verifiedPurchase Boolean   @default(false)
   /// The reviewed person's public answer (one, editable).
-  reply      String?
-  repliedAt  DateTime?
-  createdAt  DateTime  @default(now())
+  reply            String?
+  repliedAt        DateTime?
+  createdAt        DateTime  @default(now())
 
   @@unique([fromUserId, toUserId])
   @@index([toUserId])
@@ -276,20 +290,32 @@ model ConversationParticipant {
 }
 
 model Message {
-  id             String       @id @default(cuid())
+  id             String        @id @default(cuid())
   conversationId String
-  conversation   Conversation @relation("ConversationMessages", fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation   Conversation  @relation("ConversationMessages", fields: [conversationId], references: [id], onDelete: Cascade)
   lastOf         Conversation? @relation("ConversationLastMessage")
   senderId       String
-  sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  sender         User          @relation(fields: [senderId], references: [id], onDelete: Cascade)
   body           String
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime      @default(now())
   /// Set on an offer: a price for the chat's listing, in its currency. The body carries a readable copy.
   offerAmount    Int?
   offerCurrency  String?
   offerStatus    OfferStatus?
+  /// Set on a proposed meet-up: when and where (a public place). The body carries a readable copy.
+  meetupAt       DateTime?
+  meetupPlace    String?
+  meetupStatus   MeetupStatus?
 
   @@index([conversationId, createdAt])
+}
+
+/// A proposed meet-up is answered by the other person; a new proposal replaces any still pending.
+enum MeetupStatus {
+  PROPOSED
+  ACCEPTED
+  DECLINED
+  CANCELLED
 }
 
 /// The newest offer in a chat is the live one: a new offer (or counter-offer) withdraws any still pending.
@@ -382,15 +408,15 @@ model Verification {
 }
 
 model OtpCode {
-  id         String     @id @default(cuid())
-  phone      String
-  purpose    OtpPurpose
+  id            String     @id @default(cuid())
+  phone         String
+  purpose       OtpPurpose
   /// SHA-256 of the code; the code itself is never stored.
-  codeHash   String
-  attempts   Int        @default(0)
-  expiresAt  DateTime
-  consumedAt DateTime?
-  createdAt  DateTime   @default(now())
+  codeHash      String
+  attempts      Int        @default(0)
+  expiresAt     DateTime
+  consumedAt    DateTime?
+  createdAt     DateTime   @default(now())
   /// Who asked, when a signed-in person asks for a code to a number other than their own (a shop's new
   /// WhatsApp number): caps how many different numbers one account can have texted.
   requestedById String?
@@ -428,6 +454,8 @@ enum ModerationActionType {
   DISMISS_REPORTS
   APPROVE_VERIFICATION
   REJECT_VERIFICATION
+  /// An admin changed someone's role (note: "USER -> MODERATOR").
+  CHANGE_ROLE
 }
 
 /// Every moderator decision, for accountability. Append-only.
@@ -463,6 +491,8 @@ enum NotificationKind {
   PRICE_DROP
   /// For staff: operational alerts such as SMS volume.
   SYSTEM
+  /// A seller marked a listing sold to you: you can now leave a verified-purchase review.
+  SOLD_TO_YOU
 }
 
 /// Texts sent per UTC day: the spend watch (alert once past SMS_DAILY_ALERT_AT, stop at SMS_DAILY_CAP).
@@ -475,7 +505,7 @@ model SmsDailyCount {
   alertedAt DateTime?
 }
 
-/// Something worth telling a person about. Read in the app; push delivery comes later.
+/// Something worth telling a person about. Read in the app, and pushed to their devices (PushSubscription).
 model Notification {
   id        String           @id @default(cuid())
   userId    String
@@ -489,4 +519,36 @@ model Notification {
   createdAt DateTime         @default(now())
 
   @@index([userId, createdAt])
+}
+
+/// A browser or installed app that receives web push for this person (the Push API subscription).
+/// The endpoint is the push service's URL for that device; p256dh and auth encrypt the payload.
+model PushSubscription {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  /// The signed-in session that subscribed: signing that device out deletes the subscription.
+  sessionId  String?
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([sessionId])
+}
+
+/// A 64-bit difference hash (dHash) of every public photo, taken when it's uploaded: the same
+/// picture re-saved, resized or recompressed hashes the same or within a few bits. Staff tools use it
+/// to find duplicate and spam listings.
+model PhotoFingerprint {
+  /// The photo's path, as stored on listings and products: /uploads/<uuid>.webp
+  path       String   @id
+  /// 16 hex characters.
+  hash       String
+  uploaderId String?
+  createdAt  DateTime @default(now())
+
+  @@index([hash])
 }

@@ -958,3 +958,189 @@ describe('SMS pumping through WhatsApp-number changes', () => {
     expect(sixth.body.message).toMatch(/5 confirmation codes today/);
   });
 });
+
+describe('web push', () => {
+  it('publishes its key, and accepts subscriptions only to real push services', async () => {
+    const config = await api().get('/api/push/config').expect(200);
+    expect(config.body.enabled).toBe(true);
+    expect(config.body.publicKey).toMatch(/^[A-Za-z0-9_-]{80,}$/);
+
+    const person = await signIn('+256 790 000 140', 'Push Person');
+    const keys = { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) };
+    const sub = (endpoint: string) => api().post('/api/me/push-subscriptions').set(bearer(person.token)).send({ endpoint, keys });
+    await api().post('/api/me/push-subscriptions').send({ endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys }).expect(401);
+    // The server POSTs to the endpoint: anything but a push service would be server-side request forgery.
+    for (const bad of [
+      'http://fcm.googleapis.com/fcm/send/x',
+      'https://169.254.169.254/latest',
+      'https://localhost:4000/api',
+      'https://fcm.googleapis.com.evil.example/x',
+      'https://user:pw@fcm.googleapis.com/x',
+    ]) {
+      await sub(bad).expect(400);
+    }
+    await sub('https://fcm.googleapis.com/fcm/send/abc123').expect(200, { subscribed: true });
+    await sub('https://updates.push.services.mozilla.com/wpush/v2/abc').expect(200);
+    expect(await prisma.pushSubscription.count({ where: { userId: person.user.id } })).toBe(2);
+    await api().delete('/api/me/push-subscriptions').set(bearer(person.token)).send({ endpoint: 'https://fcm.googleapis.com/fcm/send/abc123' }).expect(204);
+    expect(await prisma.pushSubscription.count({ where: { userId: person.user.id } })).toBe(1);
+
+    // Signing out everywhere stops notifications to every device.
+    await api().post('/api/auth/logout-all').set(bearer(person.token)).expect(204);
+    sessions.delete('+256 790 000 140');
+    expect(await prisma.pushSubscription.count({ where: { userId: person.user.id } })).toBe(0);
+  });
+});
+
+describe('meet-ups and verified purchases', () => {
+  it('suggests, answers and cancels meet-ups, then turns a review into a verified purchase', async () => {
+    const seller = await signIn('+256 790 000 150', 'Meetup Seller');
+    const buyer = await signIn('+256 790 000 151', 'Meetup Buyer');
+    const outsider = await signIn('+256 790 000 152', 'Not In It');
+    const listing = (
+      await api()
+        .post('/api/listings')
+        .set(bearer(seller.token))
+        .send({ category: 'FOR_SALE', title: 'Meetup test bicycle', description: 'A bicycle to meet about.', price: 300000, currency: 'UGX', city: 'Kampala' })
+        .expect(201)
+    ).body;
+    const chat = (await api().post('/api/conversations').set(bearer(buyer.token)).send({ withUserId: seller.user.id, listingId: listing.id }).expect(200)).body;
+    await api().post(`/api/conversations/${chat.id}/messages`).set(bearer(buyer.token)).send({ body: 'Can I see it?' }).expect(201);
+    await api().post(`/api/conversations/${chat.id}/messages`).set(bearer(seller.token)).send({ body: 'Yes.' }).expect(201);
+
+    const inHours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
+    const propose = (token: string, at: string, place = 'Acacia Mall, main entrance') =>
+      api().post(`/api/conversations/${chat.id}/meetups`).set(bearer(token)).send({ at, place });
+    await propose(buyer.token, new Date(Date.now() + 60_000).toISOString()).expect(400); // too soon
+    await propose(buyer.token, inHours(24 * 90)).expect(400); // too far
+    await propose(outsider.token, inHours(5)).expect(403);
+    const first = (await propose(buyer.token, inHours(5)).expect(201)).body;
+    expect(first.meetup).toMatchObject({ place: 'Acacia Mall, main entrance', status: 'PROPOSED' });
+    // A new suggestion replaces one still waiting.
+    const second = (await propose(seller.token, inHours(6), 'Garden City, food court').expect(201)).body;
+    const thread = (await api().get(`/api/conversations/${chat.id}/messages`).set(bearer(buyer.token)).expect(200)).body;
+    expect(thread.find((m: { id: string }) => m.id === first.id).meetup.status).toBe('CANCELLED');
+
+    const answer = (token: string, id: string, status: string) => api().put(`/api/conversations/${chat.id}/meetups/${id}`).set(bearer(token)).send({ status });
+    await answer(seller.token, second.id, 'ACCEPTED').expect(403); // not your own
+    expect((await answer(buyer.token, second.id, 'ACCEPTED').expect(200)).body.meetup.status).toBe('ACCEPTED');
+    await answer(buyer.token, second.id, 'DECLINED').expect(400);
+    expect((await answer(seller.token, second.id, 'CANCELLED').expect(200)).body.meetup.status).toBe('CANCELLED');
+
+    // Marking sold: only to someone who chatted about it.
+    const buyers = (await api().get(`/api/listings/${listing.id}/buyers`).set(bearer(seller.token)).expect(200)).body;
+    expect(buyers.map((b: { id: string }) => b.id)).toEqual([buyer.user.id]);
+    await api().get(`/api/listings/${listing.id}/buyers`).set(bearer(buyer.token)).expect(403);
+    await api().post(`/api/listings/${listing.id}/sold`).set(bearer(seller.token)).send({ buyerId: outsider.user.id }).expect(400);
+    await api().post(`/api/listings/${listing.id}/sold`).set(bearer(buyer.token)).send({ buyerId: buyer.user.id }).expect(403);
+    const sold = (await api().post(`/api/listings/${listing.id}/sold`).set(bearer(seller.token)).send({ buyerId: buyer.user.id }).expect(200)).body;
+    expect(sold.status).toBe('SOLD');
+    await vi.waitFor(async () => {
+      const notes = (await api().get('/api/me/notifications').set(bearer(buyer.token)).expect(200)).body.items;
+      expect(notes[0]).toMatchObject({ kind: 'SOLD_TO_YOU', href: `/profile/${seller.user.id}?review=1` });
+    });
+
+    await api().post(`/api/users/${seller.user.id}/reviews`).set(bearer(buyer.token)).send({ rating: 5, comment: 'As described.' }).expect(201);
+    const reviews = (await api().get(`/api/users/${seller.user.id}/reviews`).expect(200)).body;
+    expect(reviews[0]).toMatchObject({ fromUserId: buyer.user.id, verifiedPurchase: true });
+  });
+});
+
+describe('my data', () => {
+  it('exports everything about me, and deletes my account while chat partners keep their history', async () => {
+    const leaver = await signIn('+256 790 000 160', 'Leaving Person');
+    const partner = await signIn('+256 790 000 161', 'Chat Partner');
+    const upload = (await api().post('/api/uploads').set(bearer(leaver.token)).attach('file', PNG, 'p.png').expect(201)).body;
+    const listing = (
+      await api()
+        .post('/api/listings')
+        .set(bearer(leaver.token))
+        .send({ category: 'FOR_SALE', title: 'Leaving soon lamp', description: 'A lamp from someone leaving.', price: 5000, currency: 'UGX', city: 'Kampala', images: [upload.path] })
+        .expect(201)
+    ).body;
+    const chat = (await api().post('/api/conversations').set(bearer(partner.token)).send({ withUserId: leaver.user.id, listingId: listing.id }).expect(200)).body;
+    await api().post(`/api/conversations/${chat.id}/messages`).set(bearer(partner.token)).send({ body: 'Is the lamp still there?' }).expect(201);
+    await api().post(`/api/conversations/${chat.id}/messages`).set(bearer(leaver.token)).send({ body: 'Yes, until Friday.' }).expect(201);
+
+    const exported = await api().get('/api/me/export').set(bearer(leaver.token)).expect(200);
+    expect(exported.headers['content-disposition']).toContain('attachment');
+    expect(exported.body.profile).toMatchObject({ name: 'Leaving Person', phone: normalizePhone('+256 790 000 160') });
+    expect(exported.body.listings.map((l: { title: string }) => l.title)).toContain('Leaving soon lamp');
+    expect(exported.body.messagesSent.map((m: { body: string }) => m.body)).toEqual(['Yes, until Friday.']);
+    // Other people's messages are not part of my export.
+    expect(JSON.stringify(exported.body)).not.toContain('Is the lamp still there?');
+
+    await api().delete('/api/me').set(bearer(leaver.token)).send({ confirm: 'yes' }).expect(400);
+    const staff = await signIn('+234 800 000 0001');
+    await api().delete('/api/me').set(bearer(staff.token)).send({ confirm: 'DELETE' }).expect(403);
+    await api().delete('/api/me').set(bearer(leaver.token)).send({ confirm: 'DELETE' }).expect(204);
+    sessions.delete('+256 790 000 160');
+
+    await api().get('/api/me').set(bearer(leaver.token)).expect(401);
+    await api().get(`/api/users/${leaver.user.id}`).expect(404);
+    await api().get(`/api/listings/${listing.id}`).expect(404);
+    await api().get(upload.path).expect(404);
+    const inbox = (await api().get('/api/conversations').set(bearer(partner.token)).expect(200)).body;
+    const kept = inbox.find((c: { id: string }) => c.id === chat.id);
+    expect(kept).toMatchObject({ withUser: { name: 'Deleted account' }, canReply: false });
+    expect(kept.withUser.phone).toBeUndefined();
+    await api().post(`/api/conversations/${chat.id}/messages`).set(bearer(partner.token)).send({ body: 'Hello?' }).expect(403);
+
+    // The number is free again: signing in with it starts a new, empty account.
+    await prisma.otpCode.deleteMany({ where: { phone: normalizePhone('+256 790 000 160') } });
+    const again = await signIn('+256 790 000 160', 'Back Again');
+    expect(again.isNewUser).toBe(true);
+    expect(again.user.id).not.toBe(leaver.user.id);
+  });
+});
+
+describe('staff tools', () => {
+  it('lets admins change roles (not their own, not the last admin), logged', async () => {
+    const admin = await signIn('+234 800 000 0001');
+    const member = await signIn('+256 790 000 170', 'Future Moderator');
+    await api().get('/api/admin/users').set(bearer(member.token)).expect(403);
+    const found = (await api().get('/api/admin/users').query({ q: 'Future Moderator' }).set(bearer(admin.token)).expect(200)).body;
+    expect(found).toEqual([expect.objectContaining({ id: member.user.id, role: 'USER' })]);
+    const admins = (await api().get('/api/admin/users').query({ role: 'ADMIN' }).set(bearer(admin.token)).expect(200)).body;
+    expect(admins.every((u: { role: string }) => u.role === 'ADMIN')).toBe(true);
+
+    const change = (token: string, id: string, role: string) => api().patch(`/api/admin/users/${id}/role`).set(bearer(token)).send({ role, note: 'Joined the trust team' });
+    await change(member.token, member.user.id, 'ADMIN').expect(403);
+    await change(admin.token, admin.user.id, 'USER').expect(403);
+    expect((await change(admin.token, member.user.id, 'MODERATOR').expect(200)).body.role).toBe('MODERATOR');
+    // Effective at once: the same token now opens the moderation console, but not role management.
+    await api().get('/api/admin/reports').set(bearer(member.token)).expect(200);
+    await api().get('/api/admin/users').set(bearer(member.token)).expect(403);
+    const audit = (await api().get('/api/admin/audit').set(bearer(admin.token)).expect(200)).body;
+    expect(audit[0]).toMatchObject({ action: 'CHANGE_ROLE', targetId: member.user.id, note: 'USER → MODERATOR: Joined the trust team' });
+    await change(admin.token, member.user.id, 'USER').expect(200);
+  });
+
+  it('finds the same photo posted by different sellers, and reposted titles', async () => {
+    const moderator = await signIn('+234 800 000 0001');
+    const a = await signIn('+256 790 000 180', 'Original Seller');
+    const b = await signIn('+256 790 000 181', 'Copying Seller');
+    const upA = (await api().post('/api/uploads').set(bearer(a.token)).attach('file', PNG, 'a.png').expect(201)).body;
+    const upB = (await api().post('/api/uploads').set(bearer(b.token)).attach('file', PNG, 'b.png').expect(201)).body;
+    const post = (s: Session, title: string, images: string[] = []) =>
+      api()
+        .post('/api/listings')
+        .set(bearer(s.token))
+        .send({ category: 'FOR_SALE', title, description: 'Duplicate detection check.', price: 1000, currency: 'UGX', city: 'Kampala', images })
+        .expect(201);
+    const original = (await post(a, 'Red kettle, as new', [upA.path])).body;
+    const copy = (await post(b, 'Kettle for sale cheap', [upB.path])).body;
+    const r1 = (await post(b, 'Phone charger!!')).body;
+    const r2 = (await post(b, 'phone charger')).body;
+
+    await api().get('/api/admin/duplicates').set(bearer(a.token)).expect(403);
+    const groups = (await api().get('/api/admin/duplicates').set(bearer(moderator.token)).expect(200)).body as { reason: string; sameSeller: boolean; listings: { id: string }[] }[];
+    const ids = (g: { listings: { id: string }[] }) => g.listings.map((l) => l.id).sort((x, y) => x.localeCompare(y));
+    const photo = groups.find((g) => g.listings.some((l) => l.id === original.id))!;
+    expect(photo).toMatchObject({ reason: 'SAME_PHOTO', sameSeller: false });
+    expect(ids(photo)).toEqual([original.id, copy.id].sort((x, y) => x.localeCompare(y)));
+    const repost = groups.find((g) => g.listings.some((l) => l.id === r1.id))!;
+    expect(repost).toMatchObject({ reason: 'SAME_TITLE', sameSeller: true });
+    expect(ids(repost)).toEqual([r1.id, r2.id].sort((x, y) => x.localeCompare(y)));
+  });
+});
