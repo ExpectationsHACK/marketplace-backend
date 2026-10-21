@@ -131,6 +131,7 @@ export class CreateListingDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(2_000_000_000)
   price?: number | null;
 
   @IsIn(CURRENCIES)
@@ -181,6 +182,7 @@ export class UpdateListingDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(2_000_000_000)
   price?: number | null;
 
   @IsOptional()

@@ -29,6 +29,7 @@ import {
   IsString,
   Length,
   Matches,
+  Max,
   MaxLength,
   Min,
   ValidateIf,
@@ -166,6 +167,7 @@ export class CreateProductDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(2_000_000_000)
   price: number;
 
   @IsIn(CURRENCIES)
@@ -210,6 +212,7 @@ export class UpdateProductDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(2_000_000_000)
   price?: number;
 
   @IsOptional()
@@ -259,10 +262,10 @@ export class StorefrontsService {
   async list(q: StorefrontQueryDto): Promise<Page<StorefrontDto>> {
     const where: Prisma.StorefrontWhereInput = {
       AND: [
-        q.city ? { city: { contains: q.city } } : {},
+        q.city ? { city: { contains: q.city, mode: 'insensitive' as const } } : {},
         q.category ? { category: q.category } : {},
         ...tokenize(q.q).map((t) => ({
-          OR: [{ name: { contains: t } }, { bio: { contains: t } }, { category: { contains: t } }, { city: { contains: t } }],
+          OR: [{ name: { contains: t, mode: 'insensitive' as const } }, { bio: { contains: t, mode: 'insensitive' as const } }, { category: { contains: t, mode: 'insensitive' as const } }, { city: { contains: t, mode: 'insensitive' as const } }],
         })),
       ],
     };

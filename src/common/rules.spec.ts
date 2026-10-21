@@ -69,7 +69,7 @@ describe('pickTopResult', () => {
 });
 
 describe('validateEnv', () => {
-  const base = { DATABASE_URL: 'file:./dev.db', JWT_SECRET: 'x'.repeat(32) };
+  const base = { DATABASE_URL: 'postgresql://sokoni:x@localhost:5433/sokoni', JWT_SECRET: 'x'.repeat(32) };
 
   it('fills defaults', () => {
     expect(validateEnv(base)).toMatchObject({ PORT: 4000, JWT_EXPIRES_IN: '15m', REFRESH_TOKEN_DAYS: 30, OTP_DEV_ECHO: false, PUBLIC_BASE_URL: 'http://localhost:4000' });
@@ -94,7 +94,7 @@ describe('validateEnv', () => {
 });
 
 describe('uploads config', () => {
-  const base = { DATABASE_URL: 'file:./dev.db', JWT_SECRET: 'x'.repeat(32) };
+  const base = { DATABASE_URL: 'postgresql://sokoni:x@localhost:5433/sokoni', JWT_SECRET: 'x'.repeat(32) };
 
   it('refuses a private folder that is, or sits inside, the public one', () => {
     expect(() => validateEnv({ ...base, UPLOAD_DIR: './uploads', PRIVATE_UPLOAD_DIR: './uploads' })).toThrow(/PRIVATE_UPLOAD_DIR/);

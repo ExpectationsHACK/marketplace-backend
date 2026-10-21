@@ -15,13 +15,26 @@ export function listingTextWhere(tokens: string[]): Prisma.ListingWhereInput[] {
     const cats = (Object.keys(CATEGORY_META) as Category[]).filter((c) => CATEGORY_META[c].label.toLowerCase().includes(t));
     return {
       OR: [
-        { title: { contains: t } },
-        { description: { contains: t } },
-        { city: { contains: t } },
-        { country: { contains: t } },
-        { seller: { name: { contains: t } } },
+        { title: { contains: t, mode: 'insensitive' } },
+        { description: { contains: t, mode: 'insensitive' } },
+        { city: { contains: t, mode: 'insensitive' } },
+        { country: { contains: t, mode: 'insensitive' } },
+        { seller: { name: { contains: t, mode: 'insensitive' } } },
         ...(cats.length ? [{ category: { in: cats } }] : []),
       ],
     };
   });
+}
+
+/** Every word must appear in a product's title, description or category, or its shop's name or city. */
+export function productTextWhere(tokens: string[]): Prisma.ProductWhereInput[] {
+  return tokens.map((t) => ({
+    OR: [
+      { title: { contains: t, mode: 'insensitive' } },
+      { description: { contains: t, mode: 'insensitive' } },
+      { category: { contains: t, mode: 'insensitive' } },
+      { storefront: { name: { contains: t, mode: 'insensitive' } } },
+      { storefront: { city: { contains: t, mode: 'insensitive' } } },
+    ],
+  }));
 }

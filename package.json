@@ -24,7 +24,8 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "prisma migrate reset --force && tsx prisma/seed.ts",
     "perf:db": "node scripts/make-perf-db.cjs",
-    "perf:bench": "node scripts/bench.cjs"
+    "perf:bench": "node scripts/bench.cjs",
+    "db:start": "node scripts/db.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1149.0",
@@ -35,11 +36,12 @@
     "@nestjs/platform-express": "^12.0.1",
     "@nestjs/swagger": "^12.0.2",
     "@nestjs/throttler": "^6.7.1",
-    "@prisma/adapter-better-sqlite3": "^7.10.0",
+    "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
     "@sentry/nestjs": "^11.7.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
+    "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "sharp": "^0.35.5"
@@ -51,9 +53,11 @@
     "@types/express": "^5.0.0",
     "@types/multer": "^2.3.0",
     "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
     "@types/supertest": "^7.0.0",
     "@vitest/coverage-v8": "^4.1.2",
     "dotenv": "^18.0.7",
+    "embedded-postgres": "^18.4.0-beta.17",
     "oxlint": "^1.58.0",
     "oxlint-tsgolint": "^7.0.2001",
     "prettier": "^3.4.2",
@@ -65,12 +69,14 @@
     "vitest": "^4.1.2"
   },
   "allowScripts": {
-    "better-sqlite3@12.11.1": true,
     "@prisma/engines@7.10.0": true,
     "esbuild@0.28.2": true
   },
   "overrides": {
     "mysql2": "^3.24.4",
     "deepmerge-ts": "^8.0.2"
+  },
+  "optionalDependencies": {
+    "@embedded-postgres/windows-x64": "^18.4.0-beta.17"
   }
 }

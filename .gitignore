@@ -8,7 +8,9 @@ coverage
 
 /src/generated/prisma
 
-# Local SQLite databases (dev and the e2e suite)
+# Local databases: the embedded Postgres data (dev and the e2e suite), and old SQLite files
+/.pgdata
+/.pgdata-test
 *.db
 *.db-journal
 

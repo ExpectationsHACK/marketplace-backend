@@ -4,7 +4,7 @@
 // Idempotent: wipes the demo tables first. Never run against production.
 import 'dotenv/config';
 import { readFileSync } from 'node:fs';
-import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import type { Category, ListingStatus, Plan, Role } from '../src/generated/prisma/enums.js';
 import { normalizePhone } from '../src/common/phone.js';
@@ -70,7 +70,7 @@ interface SeedData {
 }
 
 const data = JSON.parse(readFileSync(new URL('./seed-data.json', import.meta.url), 'utf8')) as SeedData;
-const prisma = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: process.env.DATABASE_URL! }) });
+const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }) });
 
 async function main() {
   // Children first.

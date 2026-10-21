@@ -2,10 +2,10 @@
 // (Monorepo frontend/src/lib/types.ts) plus the tables the UI implies:
 // saved listings, follows, recently viewed, verification, login codes, reports.
 //
-// Development runs on SQLite (no server to install). The schema stays
-// portable to PostgreSQL: switch `provider`, the driver adapter in
-// src/prisma/prisma.service.ts, and DATABASE_URL. Arrays live in child
-// tables (ListingImage, ProductImage) because SQLite has no scalar lists.
+// PostgreSQL everywhere (development runs an embedded server: npm run db:start).
+// Search uses the pg_trgm extension (created by the first migration): the GIN
+// trigram indexes below serve case-insensitive substring matches and
+// typo-tolerant word similarity. See src/search/text-search-sql.ts.
 
 generator client {
   provider            = "prisma-client"
@@ -15,7 +15,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
 }
 
 enum Role {
@@ -108,6 +108,8 @@ model User {
   recentViews       RecentView[]
   verification      Verification?
   reports           Report[]
+
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "User_name_trgm_idx")
 }
 
 model Storefront {
@@ -136,6 +138,8 @@ model Storefront {
   products   Product[]
   followers  Follow[]
   dailyStats ShopDailyStat[]
+
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "Storefront_name_trgm_idx")
 }
 
 /// Per-shop daily counters for the seller's stats. Each visitor counts once a day per kind; owners' own visits are skipped.
@@ -166,6 +170,9 @@ model Product {
   images       ProductImage[]
 
   @@index([storefrontId])
+  /// Search (pg_trgm), as for listings.
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "Product_title_trgm_idx")
+  @@index([description(ops: raw("gin_trgm_ops"))], type: Gin, map: "Product_description_trgm_idx")
 }
 
 model ProductImage {
@@ -212,6 +219,9 @@ model Listing {
   @@index([sellerId])
   @@index([city])
   @@index([lat, lng])
+  /// Search: substring and typo-tolerant matches (pg_trgm).
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "Listing_title_trgm_idx")
+  @@index([description(ops: raw("gin_trgm_ops"))], type: Gin, map: "Listing_description_trgm_idx")
 }
 
 model ListingImage {

@@ -85,6 +85,24 @@ describe('public reads', () => {
     expect(shop.body.topResult).toMatchObject({ kind: 'shop', shop: { slug: 'kwame-sneaks' } });
   });
 
+  it('ignores case, finds shop products, and falls back to close spellings', async () => {
+    const upper = await api().get('/api/search').query({ q: 'IPHONE' }).expect(200);
+    expect(upper.body.listings.map((l: { id: string }) => l.id)).toEqual(['l1']);
+    expect(upper.body.closeMatches).toBe(false);
+
+    const products = await api().get('/api/search').query({ q: 'shea butter', type: 'products' }).expect(200);
+    expect(products.body.products.map((p: { title: string }) => p.title)).toContain('Whipped Shea Butter — 500g');
+    expect(products.body.listings).toEqual([]);
+
+    // A typo: nothing matches exactly, so close matches come back, flagged as such.
+    const typo = await api().get('/api/search').query({ q: 'iphnoe' }).expect(200);
+    expect(typo.body.closeMatches).toBe(true);
+    expect(typo.body.listings[0]).toMatchObject({ id: 'l1' });
+    // Not everything is "close": an unrelated word still finds nothing.
+    const none = await api().get('/api/search').query({ q: 'xylophone' }).expect(200);
+    expect(none.body).toMatchObject({ listings: [], products: [], closeMatches: false });
+  });
+
   it('serves shops, catalogs, profiles and categories', async () => {
     const shop = await api().get('/api/storefronts/amara-fabrics').expect(200);
     expect(shop.body.followers).toBe(4218);

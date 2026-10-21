@@ -17,9 +17,20 @@ jobs:
     name: Typecheck, lint and test
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: sokoni
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: sokoni_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U sokoni" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       # Test-only values; nothing here is a real secret.
-      DATABASE_URL: file:./ci.db
+      DATABASE_URL: postgresql://sokoni:ci-only@localhost:5432/sokoni_test
+      TEST_DATABASE_URL: postgresql://sokoni:ci-only@localhost:5432/sokoni_test
       JWT_SECRET: ci-secret-that-is-at-least-32-characters-long
     steps:
       - uses: actions/checkout@v4
@@ -34,7 +45,7 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run lint
       - run: npm test
-      # Builds its own SQLite file (test.db) from the migrations: see test/global-setup.ts.
+      # Wipes and migrates the service database, then seeds it: see test/global-setup.ts.
       - run: npm run test:e2e
       - run: npm run build
 

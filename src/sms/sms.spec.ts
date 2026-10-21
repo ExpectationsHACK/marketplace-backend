@@ -49,7 +49,7 @@ describe('maskPhone', () => {
 });
 
 describe('SMS settings', () => {
-  const base = { DATABASE_URL: 'file:./x.db', JWT_SECRET: 'x'.repeat(32) };
+  const base = { DATABASE_URL: 'postgresql://sokoni:x@localhost:5433/sokoni', JWT_SECRET: 'x'.repeat(32) };
 
   it('defaults to the log provider, and refuses it in production', () => {
     expect(validateEnv(base).SMS_PROVIDER).toBe('log');
