@@ -19,7 +19,7 @@ A marketplace for African sellers. One seller identity runs both **one-off class
 | Runs on | port 3000 | port 4000 (`/api`); Postgres on 5433 | port 3010 |
 | Remote | `github.com/ExpectationsHACK/marketplace` | `github.com/ExpectationsHACK/marketplace-backend` | none yet |
 | Working branch | `connect-api` (default branch: `redesign/spotify-marketplace`) | `main` | `main` |
-| Push state | `connect-api` has never been pushed | `main` is 23 commits ahead of `origin/main` | local only |
+| Push state | `connect-api` has never been pushed | `main` is 25 commits ahead of `origin/main` (including the commit that updates this file) | local only |
 
 Browsers only ever talk to the web app or the staff console. Both render pages on the server from the API and proxy the browser's API calls, adding the session from an httpOnly cookie. The API is the only thing that touches the database and files. See each repo's `SYSTEM.md`.
 
