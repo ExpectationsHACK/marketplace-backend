@@ -19,8 +19,14 @@ await pgStart({ dataDir, port, user, password });
 const admin = new pg.Client({ connectionString: `postgresql://${user}:${password}@localhost:${port}/postgres` });
 await admin.connect();
 const found = await admin.query("SELECT 1 FROM pg_database WHERE datname = 'sokoni'");
-if (!found.rowCount) await admin.query('CREATE DATABASE "sokoni"');
+if (!found.rowCount) await admin.query("CREATE DATABASE \"sokoni\" ENCODING 'UTF8' TEMPLATE template0");
+// Text must be UTF-8 (names, prices like ₦, arrows in audit notes). A cluster made by an older
+// version of this script on Windows could be WIN1252; it can't be converted in place.
+const { rows } = await admin.query("SELECT pg_encoding_to_char(encoding) AS enc FROM pg_database WHERE datname = 'sokoni'");
 await admin.end();
+if (rows[0]?.enc !== 'UTF8') {
+  console.error(`The database uses ${rows[0]?.enc}, not UTF-8. Stop this, delete ${dataDir}/, and run npm run db:start, npx prisma migrate deploy and npm run db:seed again.`);
+}
 console.log(`Postgres is running on localhost:${port} (database sokoni). Ctrl+C stops it.`);
 
 let stopping = false;

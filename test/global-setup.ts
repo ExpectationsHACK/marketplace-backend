@@ -20,7 +20,7 @@ export default async function setup() {
     const admin = new pg.Client({ connectionString: `postgresql://${LOCAL.user}:${LOCAL.password}@localhost:${LOCAL.port}/postgres` });
     await admin.connect();
     const found = await admin.query("SELECT 1 FROM pg_database WHERE datname = 'sokoni_test'");
-    if (!found.rowCount) await admin.query('CREATE DATABASE "sokoni_test"');
+    if (!found.rowCount) await admin.query("CREATE DATABASE \"sokoni_test\" ENCODING 'UTF8' TEMPLATE template0");
     await admin.end();
   }
 

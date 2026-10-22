@@ -187,9 +187,12 @@ export class StaffService {
     if (target.role === 'ADMIN' && (await this.prisma.user.count({ where: { role: 'ADMIN', deletedAt: null } })) <= 1) {
       throw new BadRequestException('Sokoni needs at least one admin');
     }
-    await this.prisma.user.update({ where: { id }, data: { role: dto.role } });
     const note = [`${target.role} → ${dto.role}`, dto.note?.trim()].filter(Boolean).join(': ');
-    await this.moderation.record(actor, 'CHANGE_ROLE', 'user', id, note);
+    // Together or not at all: a role never changes without its audit entry.
+    await this.prisma.$transaction([
+      this.prisma.user.update({ where: { id }, data: { role: dto.role } }),
+      this.moderation.record(actor, 'CHANGE_ROLE', 'user', id, note),
+    ]);
     const row = await this.prisma.user.findUniqueOrThrow({ where: { id }, include: staffUserInclude });
     return toStaffUser(row);
   }
