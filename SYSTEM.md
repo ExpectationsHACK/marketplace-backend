@@ -1,12 +1,14 @@
 # Sokoni — system overview (from the API's side)
 
-Sokoni is two applications. The web app has its own `SYSTEM.md`, written from the browser's side; together, the two files describe the whole system. `PROJECT.md` has what's built, the decisions and the open items.
+Sokoni is three applications on one API. The web app and the staff console each have their own `SYSTEM.md`, written from the browser's side; together, the files describe the whole system. `PROJECT.md` has what's built, the decisions and the open items.
 
 | Part | Repository | Runs | Job |
 | --- | --- | --- | --- |
 | Web app | `Monorepo frontend` (Next.js 16) | Node, port 3000 | Renders every page on the server, proxies the browser's API calls, holds the session cookie |
+| Staff console | `Monorepo Admin` (Next.js 16) | Node, port 3010 | The trust team's queues and tools; staff-only sessions of its own |
 | API | `Monorepo Backend` (this repo, NestJS 12) | Node, port 4000 | All data, rules and files. The only thing that touches the database |
-| Database | SQLite file today (`DATABASE_URL`), Postgres later | — | Users, shops, listings, chats, reviews, verification, codes |
+| Database | PostgreSQL (`DATABASE_URL`); locally `npm run db:start` on port 5433 | — | Users, shops, listings, chats, reviews, verification, codes, push subscriptions, photo fingerprints |
+| Push services | The browsers' own (Google, Mozilla, Microsoft, Apple) | — | Deliver web push to people's devices |
 | Files | `UPLOAD_DIR` / `PRIVATE_UPLOAD_DIR`, or an S3-compatible bucket (`public/`, `private/`) | `STORAGE_DRIVER` | Uploaded images (re-encoded, with thumbnails) and documents |
 
 ```
@@ -15,7 +17,9 @@ Sokoni is two applications. The web app has its own `SYSTEM.md`, written from th
    │                  │ /api/*: proxy, adds Bearer from cookie       │            │    (public photos, private ID docs)
    │                  │ /auth/session: sign-in sets the cookies      │            ├──▶ SMS provider (sign-in codes)
    │                  │ proxy.ts: refreshes the session              │            └──▶ Sentry (errors, if configured)
-   │                  │ /uploads/*: serves public photos             │
+   │                  │ /uploads/*: serves public photos             │            └──▶ Browser push services (web push)
+   │                                                                 │
+   │ staff ──HTTPS──▶ Staff console (Next.js) ──────────────────────▶│
    └── never talks to the API directly ──────────────────────────────┘
 ```
 
@@ -49,12 +53,18 @@ Sokoni is two applications. The web app has its own `SYSTEM.md`, written from th
 | `alerts` | Saved searches and notifications: new matches and price drops (global) |
 | `sms` | `SmsService`: sending through the configured provider, the daily count, the admin alert and cap; `GET /admin/sms/usage` (global) |
 | `realtime` | `RealtimeService` and `GET /me/events`: server-sent events telling a user a chat or their notifications changed (global, in-process) |
+| `push` | `PushService`: web push (VAPID) to every device a person subscribed, in their language; endpoint allowlist; gone subscriptions dropped (global) |
+| `account` | `GET /me/export` (everything about me) and `DELETE /me` (erase everything personal, keep the row as "Deleted account") |
+| `staff` | Role management (`/admin/users`), duplicate and spam detection (`/admin/duplicates`) from photo fingerprints and repeated titles |
 
 **Data model, in brief:**
 
 - A `User` has at most one `Storefront`, which has `Product`s, and many `Listing`s. A `User` also has device `Session`s and a `tokenVersion`.
 - `Listing`s and `Product`s have ordered image rows. Listings have optional coordinates (filled from a known city when not sent) for "near me".
-- `Conversation`s have two `ConversationParticipant`s (with `lastReadAt`) and `Message`s. A message can be an offer (`offerAmount`, `offerCurrency`, `offerStatus`).
+- `Conversation`s have two `ConversationParticipant`s (with `lastReadAt`) and `Message`s. A message can be an offer (`offerAmount`, `offerCurrency`, `offerStatus`) or a meet-up (`meetupAt`, `meetupPlace`, `meetupStatus`).
+- A sold `Listing` can name its buyer (`soldToId`, `soldAt`); that buyer's `Review` of the seller is a `verifiedPurchase`.
+- `PushSubscription`s are a person's devices for web push, each tied to the session that subscribed. `PhotoFingerprint` holds a 64-bit hash of every uploaded photo, for duplicate detection.
+- A `User` has a `locale` (en, fr, sw) and, once deleted, a `deletedAt`: the row stays, anonymised, so chats keep both sides.
 - `Block` stops messages both ways between two people.
 - `Review`s are one per reviewer per seller, with an optional seller `reply`.
 - `SavedListing`, `Follow` and `RecentView` make up the library. `SavedSearch` and `Notification` drive alerts.
@@ -100,6 +110,12 @@ Listing expiry is computed from `expiresAt`, moderator takedowns are recorded in
 | One account holding open thousands of live connections | At most 10 live-update streams per account (`MAX_STREAMS_PER_USER`); more get a 429 and fall back to polling |
 | A signed-out device still hearing live updates | Every way a session ends (sign out, sign out a device, sign out everywhere, a stolen refresh token detected) closes its streams |
 | Two people answering one offer at once | The answer only applies while the offer is still pending; the loser gets a 400, never a 500 |
+| Push endpoints used to make the API call arbitrary addresses (SSRF) | Only https endpoints on the browsers' push-service hosts are accepted |
+| Notifications reaching a device after sign-out | Each subscription belongs to a session; ending the session deletes it, and sign-out on the device unsubscribes it too |
+| A role change with no record | The role and its audit entry are written in one transaction; nobody changes their own role, and the last admin stays |
+| Staff erasing their tracks by deleting their account | Staff accounts can't be deleted until an admin removes the role |
+| A deleted person's data lingering | Deletion erases profile, phone, email, photos, ID documents (from storage too), listings, shop, reviews, saves, sessions and push subscriptions; their messages stay only in the other person's chat |
+| A copied photo posted as someone else's item | Every upload is fingerprinted; staff see listings sharing a photo across sellers first |
 
 **Known gaps** (see `README.md`, "Not built yet"):
 
@@ -111,7 +127,9 @@ Listing expiry is computed from `expiresAt`, moderator takedowns are recorded in
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `DATABASE_URL` | — | Required. `file:./dev.db` for SQLite |
+| `DATABASE_URL` | — | Required. A UTF-8 PostgreSQL database; locally `postgresql://sokoni:sokoni-dev-only@localhost:5433/sokoni` |
+| `TEST_DATABASE_URL` | unset | For the e2e suite: use this server instead of starting one (CI's service container). Its schema is wiped |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset | Web push. Both keys or neither; the subject is a `mailto:` or `https:` address |
 | `JWT_SECRET` | — | Required, at least 32 characters. Also keys the code hashes |
 | `JWT_EXPIRES_IN` | `15m` | Access-token lifetime. Keep it short: refresh tokens keep people signed in |
 | `REFRESH_TOKEN_DAYS` | `30` | A device stays signed in this long after its last use |
@@ -139,17 +157,18 @@ Before real users, all of these are required:
 1. **Keep the API off the public internet.** Only the web app should reach it. Set `TRUST_PROXY` to the web app's address range.
 2. **Put the web app behind a proxy or load balancer that appends `X-Forwarded-For`,** and terminate HTTPS there. Otherwise every visitor shares the web server's rate limit, or can forge their own address.
 3. **Secrets:** a long random `JWT_SECRET`, `OTP_DEV_ECHO=false`, `NODE_ENV=production`, `JWT_EXPIRES_IN=15m`.
-4. **Postgres** instead of SQLite, with backups. See the README for the switch.
+4. **A managed Postgres** (UTF-8, TLS, backups, point-in-time recovery). Run `npx prisma migrate deploy` on each release.
 5. **Object storage:** `STORAGE_DRIVER=s3` with a private bucket (or a separate `S3_PRIVATE_BUCKET` for documents).
 6. **An SMS provider:** `SMS_PROVIDER=africastalking` or `twilio` with its keys (the server won't start in production on `log`). Set `SMS_UNIT_COST`, a `SMS_DAILY_ALERT_AT` you'd want to hear about, and a `SMS_DAILY_CAP` well above a normal day, since toll fraud targets one-time-code endpoints.
 7. **A shared rate-limit store and live-update bus** (Redis, or Postgres `LISTEN/NOTIFY` for the bus) once there's more than one API process.
 8. **Error tracking:** set `SENTRY_DSN` (and `SENTRY_RELEASE` to the deployed commit).
+9. **Web push:** a VAPID key pair for this environment, generated once and kept (rotating it drops every subscription), and a `VAPID_SUBJECT` that someone reads.
 
 **Performance:**
 
-- `npm run perf:db` builds `perf.db` (dev data plus 20,000 listings, 2,000 users, 30,000 saves, 3,000 saved searches, and a user with 300 chats). Run an API on it (`NODE_ENV=development DATABASE_URL=file:./perf.db PORT=4100 node dist/main.js`), then `npm run perf:bench`.
-- Measured on that data (2026-10-18), median per request through Node's `fetch`, which adds about 8–10 ms of its own on Windows: most reads take 20–60 ms. Keyword search (about 90–120 ms) is the slowest, since SQLite's `LIKE` can't use an index; Postgres full-text search is the fix. A 300-chat list takes about 95 ms.
-- What's in place: covering indexes for the feeds and their live counts, indexes for near me, savers and followers; each chat's last message stored on the chat; category counts cached for 30 seconds; `PRAGMA optimize` at startup so SQLite's statistics stay fresh.
+- `npm run perf:db` builds the `sokoni_perf` database on the local Postgres (demo data plus 20,000 listings, 2,000 users, 30,000 saves, 3,000 saved searches, and a user with 300 chats). Run an API on it (`DATABASE_URL=postgresql://sokoni:sokoni-dev-only@localhost:5433/sokoni_perf PORT=4100 node dist/main.js`), then `npm run perf:bench`.
+- Measured on that data on Postgres (2026-10-21), median per request: feeds 45–60 ms, `GET /search` about 45 ms (a one-word search 23 ms), a typo falling back to close matches about 170 ms, a 300-chat list about 150 ms, everything else 15–100 ms.
+- What's in place: covering indexes for the feeds and their live counts; trigram (GIN) indexes on titles, descriptions and names for search; indexes for near me, savers and followers; each chat's last message stored on the chat; category counts cached for 30 seconds.
 
 **Observability today:**
 

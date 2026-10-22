@@ -74,14 +74,28 @@ How the API looks from the outside, and why. `API.md` lists every endpoint. This
   - `POST /auth/refresh` trades the refresh token for a new pair. It rotates on every use; the previous one keeps working for 60 seconds (parallel requests), and after that it counts as stolen and ends the session.
   - `POST /auth/logout` ends one session; `POST /auth/logout-all` ends them all and invalidates every access token at once (the account's token version moves on). `GET /me/sessions` lists devices.
   - The web app keeps both tokens in httpOnly cookies and never shows them to page scripts.
-- **Roles are `USER`, `MODERATOR` and `ADMIN`,** granted only in the database for now.
-  - Staff review verifications, work the report queue, and take listings down or restore them; every decision lands in the audit log.
+- **Roles are `USER`, `MODERATOR` and `ADMIN`.** Admins change them (`PATCH /admin/users/:id/role`), never their own, never removing the last admin; the seed has one admin.
+  - Staff review verifications, work the report queue, review possible duplicates, and take listings down or restore them; every decision lands in the audit log, written with the change.
   - They can't edit what sellers wrote, and can't touch shops.
-  - SMS usage is for admins only.
+  - Role management and SMS usage are for admins only.
 
 ## Live updates
 
 `GET /me/events` is a server-sent-events stream for the signed-in person: `chat` (with a `conversationId`) when one of their chats has news, `notification` when an alert lands, and `ping` every 25 seconds. Events carry ids only; clients refetch through the normal endpoints, so the stream never bypasses a permission check. Missed events aren't replayed: a client refetches once after reconnecting.
+
+## Push notifications
+
+Web push reaches a person's devices while Sokoni is closed. The same moments as the live stream plus every stored notification, but with content, because the person isn't looking:
+
+- **Payload:** `{ title, body, href, tag }`. `href` is a path in the web app, never a full URL; `tag` collapses a chat's pushes into one.
+- **Only the other person.** Whoever acted is never pushed about their own action.
+- **In the reader's language** (`User.locale`), with times in the listing country's zone.
+- **Fire and forget.** A push failure never fails the request that caused it. Gone subscriptions (404, 410) are deleted.
+- The web app's service worker shows nothing while a Sokoni window is focused: the open page already updates live.
+
+## Language
+
+The API speaks English in its error messages (the web app shows them as written). What it writes *to people* outside a request, notifications and pushes, is in their `locale`: `en`, `fr` or `sw`, from `common/i18n.ts`. Category labels in those texts are translated too. Stored notifications keep the language they were written in.
 
 ## Privacy
 
@@ -95,8 +109,14 @@ How the API looks from the outside, and why. `API.md` lists every endpoint. This
 | Signed-in devices | The person |
 | Reports | Stored for the trust team; the seller isn't told who reported |
 | Saved items, follows, recently viewed | The person |
+| Push subscriptions | Nobody; they're delivery addresses, deleted with the session that made them |
+| Photo fingerprints | Staff, only as duplicate groups; never returned with a photo |
+| Who bought a listing | The seller and the buyer (a verified-purchase review shows only that it was one) |
+| Everything above, for yourself | `GET /me/export`, as one JSON file |
 
 Image fields take only Sokoni-hosted photo paths, so no record can embed a third-party tracking pixel. Every public photo is re-encoded on upload, which strips the GPS position phones embed.
+
+**Deleting an account** (`DELETE /me`) erases everything personal, files included, and keeps only an anonymous row named "Deleted account", so the other side of each chat still makes sense. Its messages stay in those chats. The number can sign up again as a new account. Staff give up their role first, so the audit log stays complete.
 
 ## Rate limiting
 

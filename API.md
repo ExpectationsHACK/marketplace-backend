@@ -6,7 +6,7 @@ Every endpoint the Sokoni frontend needs, with its request and response. The exa
 - **Interactive docs:** `http://localhost:4000/api/docs` (Swagger UI); the OpenAPI JSON is at `/api/docs-json`. On by default in development, off in production unless `SWAGGER_ENABLED=true`.
 - **Uploaded photos** are served outside the prefix: `http://localhost:4000/uploads/<file>`. ID documents are never served there; see [Verification](#verification).
 
-There are 88 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
+There are 102 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
 
 ---
 
@@ -98,6 +98,7 @@ interface MeUser extends PublicUser {
   phone: string;
   email?: string;
   phoneVerified: boolean;
+  locale: string; // "en" | "fr" | "sw": interface, notifications and pushes
 }
 
 interface Listing {
@@ -161,6 +162,7 @@ interface Message {
   warnings?: ("UPFRONT_PAYMENT" | "CODE_REQUEST" | "OFF_PLATFORM_PAYMENT" | "LINK")[];
   /** Set when the message is an offer on the chat's listing (see Offers). `body` carries a readable copy. */
   offer?: { amount: number; currency: string; status: "PENDING" | "ACCEPTED" | "DECLINED" | "WITHDRAWN" };
+  meetup?: { at: string; place: string; status: "PROPOSED" | "ACCEPTED" | "DECLINED" | "CANCELLED" }; // a suggested meet-up
 }
 
 /** One chat, from the signed-in user's side. */
@@ -185,6 +187,7 @@ interface Review {
   comment?: string;
   createdAt: string;
   from: SellerSummary; // the reviewer
+  verifiedPurchase: boolean; // the seller marked a listing sold to the reviewer
   reply?: { body: string; at: string }; // the reviewed person's public answer
 }
 
@@ -218,6 +221,8 @@ interface Page<T> {
 | GET | [`/listings/:id/related`](#get-listingsidrelated) | | More from this seller and similar listings |
 | POST | [`/listings/:id/renew`](#post-listingsidrenew) | 🔒 | Renew for another 30 days |
 | POST | [`/listings/:id/reports`](#post-listingsidreports) | 🔒 | Report a listing |
+| GET | [`/listings/:id/buyers`](#mark-sold-to-a-buyer) | 🔒 | People who chatted with you about your listing |
+| POST | [`/listings/:id/sold`](#mark-sold-to-a-buyer) | 🔒 | Mark sold, optionally to one of them |
 | GET | [`/storefronts`](#get-storefronts) | | Browse shops (paged) |
 | POST | [`/storefronts`](#post-storefronts) | 🔒 | Open a shop |
 | GET | [`/storefronts/:slug`](#get-storefrontsslug) | | One shop |
@@ -239,7 +244,7 @@ interface Page<T> {
 | POST | [`/users/:id/reviews`](#post-usersidreviews) | 🔒 | Review someone you've dealt with |
 | GET | [`/users/:id/review-eligibility`](#get-usersidreview-eligibility) | 🔒 | Can I review this person? |
 | PUT | [`/reviews/:id/reply`](#put-reviewsidreply) | 🔒 | Answer a review of you |
-| GET | [`/search`](#get-search) | | Search listings, shops and sellers, with a top result |
+| GET | [`/search`](#get-search) | | Search listings, shop products, shops and sellers, with a top result and close matches |
 | GET | [`/categories`](#get-categories) | | Listing categories with live counts |
 | GET | [`/categories/shops`](#get-categoriesshops) | | Suggested shop categories |
 | GET | [`/me`](#get-me) | 🔒 | The signed-in user |
@@ -255,6 +260,12 @@ interface Page<T> {
 | PUT | [`/me/following/:storefrontId`](#put-mefollowingstorefrontid) | 🔒 | Follow a shop |
 | DELETE | [`/me/following/:storefrontId`](#delete-mefollowingstorefrontid) | 🔒 | Unfollow a shop |
 | POST | [`/me/recent`](#post-merecent) | 🔒 | Record a view in "Recently viewed" |
+| GET | [`/me/export`](#get-meexport) | 🔒 | Download everything Sokoni holds about me |
+| DELETE | [`/me`](#delete-me) | 🔒 | Delete my account |
+| GET | [`/push/config`](#web-push) | | Whether push is on, and its public key |
+| POST | [`/me/push-subscriptions`](#web-push) | 🔒 | Receive push on this device |
+| DELETE | [`/me/push-subscriptions`](#web-push) | 🔒 | Stop push on this device |
+| POST | [`/me/push-subscriptions/test`](#web-push) | 🔒 | Send myself a test notification |
 | GET | [`/me/saved-searches`](#get-mesaved-searches) | 🔒 | My saved searches |
 | POST | [`/me/saved-searches`](#post-mesaved-searches) | 🔒 | Save a search (alerts on new matches) |
 | DELETE | [`/me/saved-searches/:id`](#delete-mesaved-searchesid) | 🔒 | Stop a saved search |
@@ -269,6 +280,8 @@ interface Page<T> {
 | POST | [`/conversations/:id/messages`](#post-conversationsidmessages) | 🔒 | Send a message |
 | POST | [`/conversations/:id/offers`](#offers) | 🔒 | Make an offer (or counter) on the chat's listing |
 | PUT | [`/conversations/:id/offers/:messageId`](#offers) | 🔒 | Accept, decline or withdraw an offer |
+| POST | [`/conversations/:id/meetups`](#meet-ups) | 🔒 | Suggest a time and a public place to meet |
+| PUT | [`/conversations/:id/meetups/:messageId`](#meet-ups) | 🔒 | Accept, decline or cancel a meet-up |
 | POST | [`/conversations/:id/read`](#post-conversationsidread) | 🔒 | Mark a chat read |
 | GET | [`/me/blocks`](#blocking) | 🔒 | People I've blocked |
 | PUT | [`/me/blocks/:userId`](#blocking) | 🔒 | Block someone |
@@ -290,6 +303,9 @@ interface Page<T> {
 | GET | [`/admin/listings/taken-down`](#get-adminlistingstaken-down) | 🛡 | Everything taken down |
 | GET | [`/admin/audit`](#get-adminaudit) | 🛡 | The moderation audit log |
 | GET | [`/admin/sms/usage`](#get-adminsmsusage) | 🛡 `ADMIN` | Texts sent per day, and estimated cost |
+| GET | [`/admin/users`](#staff-tools) | 🛡 `ADMIN` | Find people; list staff |
+| PATCH | [`/admin/users/:id/role`](#staff-tools) | 🛡 `ADMIN` | Change someone's role (logged) |
+| GET | [`/admin/duplicates`](#staff-tools) | 🛡 | Live listings that look posted twice |
 | POST | [`/uploads`](#post-uploads) | 🔒 | Upload a photo |
 | GET | [`/health`](#get-health) | | Liveness and database check |
 
@@ -462,6 +478,16 @@ Classified ads. Public feeds only include **live** listings: those that are `ACT
 **Moderators** (role `MODERATOR` or `ADMIN`) may only send `{ "status": "REMOVED" }` to take a listing down, or `{ "status": "ACTIVE" }` to restore it. They can't edit what the seller wrote. While a listing is taken down by a moderator, its seller can't edit, relist or renew it (**403**).
 
 **200** `Listing`. **403** if you're not the seller, or the trust team took the listing down.
+
+### Mark sold to a buyer
+
+🔒 `GET /listings/:id/buyers`, the seller only: the people who chatted with them about this listing, most recent first.
+
+```json
+[{ "id": "cm…", "name": "Meetup Buyer", "verified": false, "lastMessageAt": "2026-10-21T15:02:11.000Z" }]
+```
+
+🔒 `POST /listings/:id/sold` with `{ "buyerId": "cm…" }` (or `{}` when it sold elsewhere) marks the listing `SOLD`. The buyer must be one of the people above (**400** otherwise). They get a `SOLD_TO_YOU` notification (and a push) inviting a review, and their review of the seller, now or already written, shows `verifiedPurchase: true`. Relisting clears the buyer. **200** `Listing`; **403** if you're not the seller.
 
 ### GET /listings/:id/related
 
@@ -781,10 +807,12 @@ The web app reads a CSV in the browser (columns `title`, `price`, `currency`, `c
 
 | Query | Notes |
 | --- | --- |
-| `q` | The search words. Every word must match a field, the same rule as the frontend's `lib/search.ts`. |
-| `type` | `all` (default), `listings`, `shops` or `sellers` |
+| `q` | The search words. Every word must appear (any case) in a field. |
+| `type` | `all` (default), `listings`, `products`, `shops` or `sellers` |
 
-Returns up to 30 of each kind. Only live listings are searched; shops match on name, bio, category or city; sellers are people with a shop or a live listing, matched by name.
+Returns up to 30 of each kind. Only live listings are searched (title, description, place, category, seller); products match on title, description, category, or their shop's name or city, in stock first; shops match on name, bio, category or city; sellers are people with a shop or a live listing, matched by name. Matching uses Postgres trigram indexes, so substring searches stay fast.
+
+**Close matches.** When nothing at all matches every word, listings and products whose titles contain a word close to each typed word come back instead (pg_trgm word similarity of at least 0.42: "iphnoe" finds "iPhone"), with `"closeMatches": true`, so the UI can say these aren't exact.
 
 `topResult` follows the frontend's `pickTopResult`. The first match wins, in this order:
 
@@ -806,12 +834,14 @@ It is `null` when `q` is empty or nothing matched.
     "shop": { "id": "s2", "slug": "kwame-sneaks", "name": "Kwame Sneaks", "…": "…" }
   },
   "listings": [{ "…": "2 Listing objects" }],
+  "products": [],
   "shops": [{ "…": "1 Storefront" }],
-  "sellers": [{ "…": "1 PublicUser" }]
+  "sellers": [{ "…": "1 PublicUser" }],
+  "closeMatches": false
 }
 ```
 
-`topResult` is one of `{ "kind": "listing", "listing": Listing }`, `{ "kind": "shop", "shop": Storefront }`, `{ "kind": "seller", "user": PublicUser }` or `null`. With `type` set to one kind, the other arrays are empty.
+`topResult` is one of `{ "kind": "listing", "listing": Listing }`, `{ "kind": "product", "product": Product }`, `{ "kind": "shop", "shop": Storefront }`, `{ "kind": "seller", "user": PublicUser }` or `null`. With `type` set to one kind, the other arrays are empty.
 
 ### GET /categories
 
@@ -867,7 +897,28 @@ Everything under `/me` needs a token.
 
 All fields are optional. `name` is 2–80 characters, and `avatarUrl` must be a path from [`POST /uploads`](#post-uploads). Send `"email": null` or `"avatarUrl": null` to remove one. The phone number can't be changed here, because it is the sign-in identity. `responseTime` can't be set either: buyers read it as a trust signal, so it isn't self-declared.
 
+Also `"locale": "en" | "fr" | "sw"`: the interface language, which notifications and pushes are written in.
+
 **200** `MeUser`. **409** if the email is used by another account.
+
+### GET /me/export
+
+🔒 Everything Sokoni holds about you, as one JSON document, sent as a download (`Content-Disposition: attachment; filename="sokoni-my-data.json"`, `Cache-Control: no-store`): profile, identity-verification status (not the files), shop and products, listings, the messages you sent (with offers and meet-ups), the ids of your chats, reviews given and received, saved items, follows, saved searches, notifications, signed-in devices, blocks and reports you made. Other people appear by id only. 5 an hour.
+
+### DELETE /me
+
+🔒 Body `{ "confirm": "DELETE" }` (**400** otherwise). Erases everything personal: profile, phone number, email, photo, ID documents and selfie (deleted from storage), listings and their photos, the shop and its products, reviews given and received, saved items, follows, saved searches, notifications, sessions and push subscriptions, blocks, reports and sign-in codes. The account row stays as "Deleted account", with no phone, so the people you chatted with keep their side of the conversation; nobody can message it any more, and its profile is a 404. The phone number can sign up again as a new account. Staff accounts get **403**: an admin changes their role to member first, so the audit log keeps who decided what. **204**. 3 an hour.
+
+### Web push
+
+Notifications on the person's phone or computer while Sokoni is closed, over the browser's Push API (VAPID). Off when `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` aren't set.
+
+- `GET /push/config` → `{ "enabled": true, "publicKey": "BCan…" }` (no key when off). The browser subscribes with this key.
+- 🔒 `POST /me/push-subscriptions` with the browser's subscription, `{ "endpoint": "https://fcm.googleapis.com/fcm/send/…", "keys": { "p256dh": "…", "auth": "…" } }` → **200** `{ "subscribed": true }`. The endpoint must be https on a browser push service (Google, Mozilla, Microsoft or Apple hosts), or it's a **400**: the server POSTs to it, so anything else would let anyone point the API at an address of their choosing. An endpoint already registered moves to this account. At most 10 devices; the oldest goes. 10 a minute.
+- 🔒 `DELETE /me/push-subscriptions` with `{ "endpoint": "…" }` → **204**.
+- 🔒 `POST /me/push-subscriptions/test` → **200** `{ "devices": 1 }`: how many devices it reached. 3 a minute.
+
+What gets pushed, to the other person only, in their language: chat messages, offers and answers to them, meet-ups and answers, and every notification (saved-search matches, price drops, sold to you). The payload is `{ "title", "body", "href", "tag" }`: `href` is a path in the web app (a chat opens at `/messages?with=…&listing=…`), and `tag` groups pushes per chat. A subscription the push service reports gone (404 or 410) is deleted. Signing a device out deletes that session's subscriptions; signing out everywhere deletes them all.
 
 ### GET /me/storefront
 
@@ -1131,6 +1182,14 @@ The listing must belong to one of you. A chat displays its listing as the subjec
 
 No money moves through Sokoni: an accepted offer is an agreement to meet and buy, and the listing stays live until the seller marks it sold.
 
+### Meet-ups
+
+🔒 `POST /conversations/:id/meetups` with `{ "at": "2026-10-24T11:00:00.000Z", "place": "Ikeja City Mall, main entrance" }` suggests a meeting (**201** `Message` with `meetup.status` `PROPOSED`, and a readable `body`). `at` must be at least 15 minutes ahead and within 60 days; `place` is 3–120 characters. Either person can suggest one; a new suggestion cancels any still `PROPOSED`. **403** when blocked or not your chat.
+
+🔒 `PUT /conversations/:id/meetups/:messageId` with `{ "status": "ACCEPTED" | "DECLINED" | "CANCELLED" }`. The other person accepts or declines a `PROPOSED` meet-up (**403** for your own); either person cancels one that is `PROPOSED` or `ACCEPTED`. Every answer also posts a message. **200** the updated `Message`; **400** when it was already answered.
+
+Times in message bodies and pushes are written in the time zone of the listing's country (West Africa Time otherwise); the web app shows `at` in the reader's own clock. Sokoni doesn't check places or people: the web app shows safety tips beside every meet-up.
+
 ### Blocking
 
 🔒 `PUT /me/blocks/:userId` blocks someone (**204**, idempotent; **400** for yourself), `DELETE /me/blocks/:userId` unblocks (**204**), and `GET /me/blocks` lists `[{ user: SellerSummary, at }]`. While a block stands, neither person can open a chat with the other or send in an existing one (**403**). The blocker is told to unblock; the blocked person just gets "You can't message this person".
@@ -1331,6 +1390,27 @@ The numbers above are an example, not real prices: `unitCost` is whatever `SMS_U
 
 ---
 
+## Staff tools
+
+🛡 `ADMIN` `GET /admin/users` with `?q=` (a name, or 4+ digits of a phone number), `?role=USER|MODERATOR|ADMIN` and `?limit=` (1–100, default 30). Staff first, then the newest. Deleted accounts are left out.
+
+```json
+[{ "id": "u1", "name": "Amara Chukwu", "phone": "+2348023148890", "role": "USER", "verified": true, "trustScore": 82, "liveListings": 1, "hasShop": true, "createdAt": "2022-03-11T00:00:00.000Z" }]
+```
+
+🛡 `ADMIN` `PATCH /admin/users/:id/role` with `{ "role": "MODERATOR", "note": "Joined the trust team" }` → **200** the person, as above. Never your own role (**403**), never the last admin (**400**), and not to the role they already have (**400**). The change and its audit entry (`CHANGE_ROLE`, note `"USER → MODERATOR: Joined the trust team"`) are written together, and the change applies on the person's next request.
+
+🛡 `GET /admin/duplicates` → up to 50 groups of live listings that look like the same thing posted twice:
+
+```json
+[{ "reason": "SAME_PHOTO", "sameSeller": false, "listings": ["…Listing, oldest first"] }]
+```
+
+- `SAME_PHOTO`: the listings share a photo. Every photo uploaded through `POST /uploads` is fingerprinted (a 64-bit difference hash); photos within 4 bits of each other count as the same picture, so resizing or recompressing doesn't hide a copy.
+- `SAME_TITLE`: one seller posted the same title (ignoring case and punctuation) more than once.
+
+Copied photos across sellers (a common scam) come first, then a seller's own repeats, then repeated titles. Nothing is taken down automatically.
+
 ## Uploads and health
 
 ### POST /uploads
@@ -1403,7 +1483,10 @@ A few more details:
 | `PUT` and `DELETE /me/saved/:id`, `PUT` and `DELETE /me/following/:id`, `POST /me/recent` | `lib/session.tsx` (save, follow, recently viewed) |
 | `/conversations` and its children | `lib/chat-store.ts`, behind the chat bar, chat panel and Messages inbox. Refetched when `GET /me/events` says a chat changed; while that's down, what's on screen polls while the tab is visible: the list every 20s, an open thread every 8s. |
 | `GET /me/events` | `lib/live.ts`, one connection per signed-in tab (`components/shell/live-updates.tsx`) |
-| `/admin/*` | The moderation console, `app/admin/*` |
+| `/admin/*` | The moderation pages, `app/admin/*`, and the staff console (`Monorepo Admin`), which also uses `/admin/users*` and `/admin/duplicates` |
+| `/conversations/:id/meetups*`, `/listings/:id/buyers`, `/listings/:id/sold` | `components/chat-meetup.tsx`, `components/chat-offers.tsx`, `components/mark-sold-dialog.tsx` |
+| `/push/config`, `/me/push-subscriptions*` | `lib/pwa.ts`, from Settings (`app/account/settings`) and sign-out |
+| `GET /me/export`, `DELETE /me`, `PATCH /me` (`locale`) | `app/account/settings/settings-view.tsx`, `components/language-picker.tsx` |
 | `/me/verification/*` | `app/verify/verify-wizard.tsx`, `lib/image.ts` (`uploadVerificationFile`) |
 
 Not used by the web app yet:

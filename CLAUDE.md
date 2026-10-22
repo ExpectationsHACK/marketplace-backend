@@ -5,39 +5,41 @@ The backend for Sokoni, a marketplace for African sellers. One seller identity r
 - `PROJECT.md`: the whole project: what's built, decisions, open items (identical in both repos).
 - `SYSTEM.md`: how the system fits together: modules, data model, security model, configuration, production checklist.
 - `DESIGN.md`: the API's design rules: resource shapes, errors, auth, privacy.
-- `API.md`: every endpoint with real examples (88 operations).
+- `API.md`: every endpoint with real examples (102 operations).
 - This file: how to work in the code without breaking any of them.
 
-The web app lives in `../Monorepo frontend` (Next.js). It's the only intended client, and its `src/lib/types.ts` mirrors this API's response shapes.
+Two clients, both Next.js: the web app in `../Monorepo frontend` (its `src/lib/types.ts` mirrors this API's response shapes) and the staff console in `../Monorepo Admin` (the `/admin/*` endpoints).
 
 ## Commands
 
 ```bash
+npm run db:start       # local Postgres on :5433 (npm-packaged binaries, data in .pgdata/); leave it running
 npm run start:dev      # watch mode, http://localhost:4000/api (Swagger at /api/docs in development)
 npm run build          # compile to dist/
 npm test               # unit tests (src/**/*.spec.ts)
-npm run test:e2e       # the whole API over HTTP against a fresh, seeded test.db
+npm run test:e2e       # the whole API over HTTP against its own Postgres (:5434) and a fresh, seeded database
 npm run lint           # oxlint, type-aware; must be clean
 npx tsc --noEmit -p tsconfig.json
 npm run db:generate    # regenerate the Prisma client (after schema changes and on fresh clones)
 npm run db:seed        # wipe and reload the demo data (runs the seed with tsx; the prisma db seed wrapper can hang)
 npm run db:reset       # drop, re-migrate, seed
-npm run perf:db        # build perf.db: dev.db grown to 20k listings, 2k users, a 300-chat user (never touches dev.db)
+npm run perf:db        # build sokoni_perf: the demo data grown to 20k listings, 2k users, a 300-chat user (never touches sokoni)
 npm run perf:bench     # time the busiest reads against an API on perf.db (port 4100; see SYSTEM.md, "Performance")
 ```
 
-Before calling anything done: `npx tsc --noEmit -p tsconfig.json && npm run lint && npm test && npm run test:e2e && npm run build`. CI (`.github/workflows/ci.yml`) runs the same, plus `npm audit` on production dependencies.
+Before calling anything done: `npx tsc --noEmit -p tsconfig.json && npm run lint && npm test && npm run test:e2e && npm run build`. CI (`.github/workflows/ci.yml`) runs the same against a `postgres:18` service (`TEST_DATABASE_URL`), plus `npm audit` on production dependencies.
 
 Seeded accounts: Amara (`u1`, a seller with a shop) on `+234 802 314 8890`; the trust team admin (`staff1`) on `+234 800 000 0001`. In development (`SMS_PROVIDER=log`, `OTP_DEV_ECHO=true`) the code comes back as `devCode`.
 
 ## Stack
 
 - **NestJS 12, ESM.** Imports need `.js` suffixes; `module`/`moduleResolution` are `nodenext`; TypeScript 6, target ES2023.
-- **Prisma 7** with a driver adapter (`PrismaBetterSqlite3`) on SQLite. The client is generated into `src/generated/prisma`, which is gitignored.
+- **Prisma 7** on **PostgreSQL** through the `PrismaPg` driver adapter (`pg`). The client is generated into `src/generated/prisma`, which is gitignored.
+- Local Postgres comes from `@embedded-postgres/<platform>` (binaries only): `scripts/pg-local.mjs` runs `initdb` and `pg_ctl` itself. Don't use the `embedded-postgres` class: its exit hook keeps test runs open, and on Windows its `stop()` leaves workers holding the port.
 - **Vitest 4** for unit and e2e tests (supertest), **oxlint** for lint.
 - `class-validator` DTOs with a global `ValidationPipe({ whitelist, forbidNonWhitelisted, transform })`: an unknown field is a 400.
 - `@nestjs/throttler` (in memory), `@nestjs/jwt` (HS256), `@nestjs/swagger` (the CLI plugin reads DTOs and doc comments).
-- `sharp` (photo processing), `@aws-sdk/client-s3` (S3-compatible storage), `@sentry/nestjs` (error tracking).
+- `sharp` (photo processing and fingerprints), `@aws-sdk/client-s3` (S3-compatible storage), `web-push` (VAPID push), `@sentry/nestjs` (error tracking).
 - `deepmerge-ts` is pinned to 8 through `overrides` in `package.json` (a high-severity advisory in Prisma's config loader). Keep it until Prisma ships the fix itself.
 
 ## Layout
@@ -50,22 +52,30 @@ src/main.ts                   configureApp(): trust proxy, /api prefix (except G
 src/app.module.ts             config, JWT, throttler, the global AuthGuard, SentryGlobalFilter, feature modules
 src/config/env.ts             validateEnv(): every variable checked at boot, with every problem listed
 src/common/                   auth (guard + decorators), mappers (response shapes, sellerIdsAmong), dto (paging,
-                              IMAGE_URL_PATTERN), text-search, places (known cities, distance), categories, phone, errors
+                              IMAGE_URL_PATTERN), text-search, places (known cities, distance), categories, phone, errors,
+                              i18n (server-written text in en/fr/sw, time zones)
+src/search/fuzzy.ts           close-spelling matches (pg_trgm word similarity), only when nothing matched exactly
+src/push/                     PushService (VAPID web push), the endpoint allowlist, /push/config, /me/push-subscriptions
+src/account/                  GET /me/export, DELETE /me
+src/staff/                    /admin/users (roles), /admin/duplicates (findDuplicates over photo fingerprints)
+scripts/                      pg-local.mjs + db.mjs (local Postgres), make-perf-db.cjs, bench.cjs
 src/<feature>/<feature>.module.ts   one file per feature: DTOs, service, controller, module
 src/auth/                     auth.module (sign-in, refresh, logout, sessions list), otp.service, sessions.service
-src/uploads/                  file-store (FileStore), images (sharp), object-store (DiskStore, S3Store), uploads.module
+src/uploads/                  file-store (FileStore), images (sharp; differenceHash, hammingDistance), object-store (DiskStore, S3Store), uploads.module
 src/sms/                      senders (log, Africa's Talking, Twilio), sms.module (SmsService, spend watch, /admin/sms)
 test/app.e2e-spec.ts          end-to-end suite, including a "security" describe block
 ```
 
 **Feature modules:**
 - `auth`: phone + one-time code, sessions, refresh tokens.
-- `listings`: browse, near me, post, edit, renew, report.
+- `listings`: browse, near me, post, edit, renew, report, mark sold to a buyer.
 - `storefronts`: shops, products, bulk import, WhatsApp number change; `stats.module.ts` for shop stats.
 - `users`: profiles and reviews.
 - `search`: search and categories.
 - `me`: profile, dashboard, library.
-- `conversations`: chat, offers, blocks, scam signals.
+- `conversations`: chat, offers, meet-ups, blocks, scam signals.
+- `account`: my data export, account deletion.
+- `staff`: role management, duplicate detection.
 - `verification`: ID checks and admin review.
 - `uploads`: uploads and health.
 
@@ -75,6 +85,7 @@ test/app.e2e-spec.ts          end-to-end suite, including a "security" describe 
 - `alerts`: saved searches, notifications.
 - `realtime`: server-sent events at `GET /me/events`.
 - `sms`: texting and the spend watch.
+- `push`: web push to people's devices.
 
 ## Rules you must not break
 
@@ -119,22 +130,27 @@ test/app.e2e-spec.ts          end-to-end suite, including a "security" describe 
 11. **Chats keep `lastMessageId` in step.** Every write that creates a message sets the chat's `lastMessageAt` and `lastMessageId` in the same transaction (ids come from `newMessageId()`, so one batch can do both). Chat lists read `lastMessage`; never go back to `messages: { take: 1 }`, which reads every message.
 12. **Category counts are cached** (`search/category-counts.ts`, 30 seconds). Any write that can change which listings are live calls `invalidateCategoryCounts()`.
 13. **Tell people when something changed for them.** After a write that affects another person's chats or notifications, call `RealtimeService.notify(userIds, event)`: conversations do it in `announce()`, alerts in `notify()`. Events carry ids only; clients refetch.
+    - For their devices too: `ConversationsService.pushToOther()` for chat events, and `AlertsService.notify()` pushes every notification it stores. Push only to the other person, never the one who acted.
+    - Server-written text (notification titles, push text) goes through `t(locale, key)` in `common/i18n.ts`, in the reader's `User.locale`. Add new strings in all three languages.
 14. **Expiry is computed** (`effectiveStatus`, `liveListingWhere`), never stored; public feeds always filter with `liveListingWhere()`.
 15. **No invented claims.** Seed data is fictional, and must stay so. No user counts, prices or limits the product hasn't decided.
+16. **Push endpoints are untrusted URLs.** The API POSTs to them, so `isPushEndpoint()` (https, browser push-service hosts only) guards every subscription. Never relax it to "any https".
+17. **Deleted accounts.** `User.deletedAt` set means anonymised: never show the row as a person (profiles 404, they can't be messaged), and filter `deletedAt: null` in any new people search. Anything new that holds personal data must be erased in `AccountService.delete()` and included in `export()`.
+18. **Staff decisions are logged with the change.** A new staff action adds a `ModerationActionType` and writes its `record()` in the same `$transaction` as the change.
 
 ## Changing the schema
 
-`prisma migrate dev` prompts, and fails in non-interactive shells. Generate the SQL into a temporary file first (an empty migration folder breaks the diff), then create the folder:
+`prisma migrate dev` prompts, and fails in non-interactive shells. With the development database migrated to the latest migration, diff it against the schema into a temporary file (an empty migration folder breaks the diff), then create the folder:
 
 ```bash
-npx prisma migrate diff --from-migrations prisma/migrations --to-schema prisma/schema.prisma --script > /tmp/migration.sql
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script > /tmp/migration.sql
 mkdir prisma/migrations/<timestamp>_<name> && mv /tmp/migration.sql prisma/migrations/<timestamp>_<name>/
 npx prisma migrate deploy && npm run db:generate
 ```
 
-**Indexes:** check a new query's plan on `perf.db` (`EXPLAIN QUERY PLAN`) before and after adding one. An index without fresh statistics can make SQLite pick a much worse plan: end any migration that adds indexes with `ANALYZE;`.
+The database must be UTF-8 (`db:start` and the e2e setup create it so; `db:start` warns otherwise). Enum values added with `ALTER TYPE … ADD VALUE` can't be used in the same transaction, so don't backfill them in the migration that adds them.
 
-Keep the schema portable to Postgres: no scalar lists, and keep `Int` prices within 32 bits (or move them to `BigInt`) before switching. `README.md`, "Moving to Postgres", has the steps.
+**Indexes:** check a new query's plan on `sokoni_perf` (`EXPLAIN ANALYZE`) before and after adding one. Search indexes are trigram GIN indexes declared in the schema (`@@index([title(ops: raw("gin_trgm_ops"))], type: Gin)`); `contains` with `mode: 'insensitive'` uses them. Prices are 32-bit `Int`s, capped at 2,000,000,000 by the DTOs.
 
 ## Testing
 
@@ -147,5 +163,6 @@ Keep the schema portable to Postgres: no scalar lists, and keep `Int` prices wit
   - Sign in with `signIn(phone, name?)`. It caches sessions per phone because of the 30-second code cooldown; when a test needs a fresh sign-in for the same number, delete that number's `otpCode` rows first.
   - New security behaviour gets a test in the `security` block, written as the attack it stops.
   - `PNG` is a real image made with sharp: uploads are decoded strictly, so a hand-made one is refused.
-- Test files use `test.db`, `test-uploads/` and `test-private-uploads/`, all wiped by `test/global-setup.ts`.
+- `test/global-setup.ts` starts a Postgres on port 5434 (data in `.pgdata-test/`) unless `TEST_DATABASE_URL` is set, wipes the `public` schema, migrates and seeds, and stops the server afterwards. Uploads go to `test-uploads/` and `test-private-uploads/`, also wiped.
+- Push sends nothing under `NODE_ENV=test` (subscriptions still work), so tests check subscriptions and their removal, not delivery.
 - Testing against the dev database? Undo what you created, or run `npm run db:seed`.
