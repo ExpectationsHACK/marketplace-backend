@@ -17,9 +17,9 @@ A marketplace for African sellers. One seller identity runs both **one-off class
 | Folder | `Monorepo frontend` | `Monorepo Backend` | `Monorepo Admin` |
 | Stack | Next.js 16.4, React 19.2, Tailwind CSS v4, TypeScript; installable (PWA) | NestJS 12 (ESM), Prisma 7, PostgreSQL, TypeScript | Next.js 16.4, React 19.2, Tailwind CSS v4, TypeScript |
 | Runs on | port 3000 | port 4000 (`/api`); Postgres on 5433 | port 3010 |
-| Remote | `github.com/ExpectationsHACK/marketplace` | `github.com/ExpectationsHACK/marketplace-backend` | none yet |
+| Remote | `github.com/ExpectationsHACK/marketplace` | `github.com/ExpectationsHACK/marketplace-backend` | `github.com/ExpectationsHACK/marketplace-admin` |
 | Working branch | `connect-api` (default branch: `redesign/spotify-marketplace`) | `main` | `main` |
-| Push state | `connect-api` has never been pushed | `main` is 25 commits ahead of `origin/main` (including the commit that updates this file) | local only |
+| Push state | `connect-api` is on GitHub; the translation commits after it are local | `main` is pushed | `main` is pushed |
 
 Browsers only ever talk to the web app or the staff console. Both render pages on the server from the API and proxy the browser's API calls, adding the session from an httpOnly cookie. The API is the only thing that touches the database and files. See each repo's `SYSTEM.md`.
 
@@ -87,7 +87,7 @@ Sign in to the web app with Amara, the demo seller: `+234 802 314 8890`. The sta
 - Low-data mode: photos load as 480px previews (on, off, or automatic with the browser's data saver); the full photo only on request.
 
 **Languages**
-- English, French and Swahili for the app's shell, menus, search, account and settings, and for notifications and pushes. The account remembers the choice. The French and Swahili text is a first draft.
+- English, French and Swahili across the whole app (browsing, listings, shops, profiles, search, chat, posting, ID verification, the seller hub, account and settings) and for notifications and pushes. Prices, dates and "3 days ago" follow the language. The account remembers the choice. The French and Swahili text is a first draft.
 
 **Trust and safety**
 - Trust score computed from what happened: verification, account age, reviews, reply speed, takedowns.
@@ -135,9 +135,9 @@ Sign in to the web app with Amara, the demo seller: `+234 802 314 8890`. The sta
 
 | Item | Status |
 | --- | --- |
-| Push and PR | All three repos are committed locally only. The console has no remote yet. |
+| Push and PR | All three repos are on GitHub (private). No pull request is open; the web app's `connect-api` hasn't been merged into its default branch. |
 | CI | The workflows have never run. The web app's browser job needs a `BACKEND_REPO_TOKEN` secret if the API repository is private. The console has no CI yet. |
-| Translations | French and Swahili are first drafts: have native speakers review them before launching in those markets. Listing categories, the post wizard, the seller hub and chat are still English. |
+| Translations | French and Swahili are first drafts: have native speakers review them before launching in those markets. Still English: text the API writes (error messages, trust factors, response times), CSV import row checks, and the staff pages and console. |
 | Push on iPhone | Works only for Sokoni added to the Home Screen (iOS 16.4+); not yet tried on a real device. |
 | VAPID keys | Development keys are in the local `.env`. Generate a pair per environment; rotating them drops every subscription. |
 | Live SMS and S3 | Built and tested against fakes; send a real text and a real upload from staging before launch. |
