@@ -5,6 +5,8 @@
 
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js';
 import { scamSignals, type ScamSignal } from '../conversations/scam-signals.js';
+import { localizeResponseTime } from '../trust/trust.js';
+import { requestLocale } from './request-locale.js';
 
 // ---------------------------------------------------------------- includes
 
@@ -154,7 +156,7 @@ export function toPublicUser(u: UserRow, showPhone: boolean): PublicUser {
     phone: showPhone ? u.phone : undefined,
     role: u.role,
     memberSince: u.createdAt.toISOString(),
-    responseTime: opt(u.responseTime),
+    responseTime: u.responseTime ? localizeResponseTime(u.responseTime, requestLocale()) : undefined,
   };
 }
 

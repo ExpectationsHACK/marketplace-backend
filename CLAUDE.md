@@ -5,7 +5,7 @@ The backend for Sokoni, a marketplace for African sellers. One seller identity r
 - `PROJECT.md`: the whole project: what's built, decisions, open items (identical in both repos).
 - `SYSTEM.md`: how the system fits together: modules, data model, security model, configuration, production checklist.
 - `DESIGN.md`: the API's design rules: resource shapes, errors, auth, privacy.
-- `API.md`: every endpoint with real examples (102 operations).
+- `API.md`: every endpoint with real examples (103 operations).
 - This file: how to work in the code without breaking any of them.
 
 Two clients, both Next.js: the web app in `../Monorepo frontend` (its `src/lib/types.ts` mirrors this API's response shapes) and the staff console in `../Monorepo Admin` (the `/admin/*` endpoints).
@@ -23,6 +23,7 @@ npx tsc --noEmit -p tsconfig.json
 npm run db:generate    # regenerate the Prisma client (after schema changes and on fresh clones)
 npm run db:seed        # wipe and reload the demo data (runs the seed with tsx; the prisma db seed wrapper can hang)
 npm run db:reset       # drop, re-migrate, seed
+npm run db:check       # check the database DATABASE_URL points at (TLS, role, pg_trgm, migrations, RLS); changes nothing
 npm run perf:db        # build sokoni_perf: the demo data grown to 20k listings, 2k users, a 300-chat user (never touches sokoni)
 npm run perf:bench     # time the busiest reads against an API on perf.db (port 4100; see SYSTEM.md, "Performance")
 ```
@@ -49,11 +50,13 @@ prisma/schema.prisma          data model; migrations in prisma/migrations; seed.
 src/instrument.ts             Sentry, loaded first by main.ts (does nothing without SENTRY_DSN); scrub()
 src/main.ts                   configureApp(): trust proxy, /api prefix (except GET /uploads/:name), CORS, validation;
                               bootstrap(): Swagger (if SWAGGER_ENABLED), listen. The e2e tests call configureApp too.
-src/app.module.ts             config, JWT, throttler, the global AuthGuard, SentryGlobalFilter, feature modules
+src/app.module.ts             config, JWT, throttler, the global AuthGuard, LocalizedExceptionFilter (wraps
+                              SentryGlobalFilter), LocaleMiddleware, feature modules
 src/config/env.ts             validateEnv(): every variable checked at boot, with every problem listed
 src/common/                   auth (guard + decorators), mappers (response shapes, sellerIdsAmong), dto (paging,
                               IMAGE_URL_PATTERN), text-search, places (known cities, distance), categories, phone, errors,
-                              i18n (server-written text in en/fr/sw, time zones)
+                              i18n (server-written text in en/fr/sw, time zones), request-locale (the reader's
+                              language per request), error-messages + localized-exception.filter (errors in it)
 src/search/fuzzy.ts           close-spelling matches (pg_trgm word similarity), only when nothing matched exactly
 src/push/                     PushService (VAPID web push), the endpoint allowlist, /push/config, /me/push-subscriptions
 src/account/                  GET /me/export, DELETE /me
@@ -132,6 +135,8 @@ test/app.e2e-spec.ts          end-to-end suite, including a "security" describe 
 13. **Tell people when something changed for them.** After a write that affects another person's chats or notifications, call `RealtimeService.notify(userIds, event)`: conversations do it in `announce()`, alerts in `notify()`. Events carry ids only; clients refetch.
     - For their devices too: `ConversationsService.pushToOther()` for chat events, and `AlertsService.notify()` pushes every notification it stores. Push only to the other person, never the one who acted.
     - Server-written text (notification titles, push text) goes through `t(locale, key)` in `common/i18n.ts`, in the reader's `User.locale`. Add new strings in all three languages.
+    - Text in a response (trust factors, reply times) uses `requestLocale()` from `common/request-locale.ts`: the request's `X-Sokoni-Locale`, else the signed-in account's locale, else `Accept-Language`. Outside a request it's English, so store English and translate on the way out (see `localizeResponseTime`).
+    - Error messages are written in English at the throw; `LocalizedExceptionFilter` translates them from the table in `common/error-messages.ts`, keyed by that English text (`{n}` for variable parts). A new people-facing message gets an entry there, or it goes out in English. Clients branch on `code`, never on `message`.
 14. **Expiry is computed** (`effectiveStatus`, `liveListingWhere`), never stored; public feeds always filter with `liveListingWhere()`.
 15. **No invented claims.** Seed data is fictional, and must stay so. No user counts, prices or limits the product hasn't decided.
 16. **Push endpoints are untrusted URLs.** The API POSTs to them, so `isPushEndpoint()` (https, browser push-service hosts only) guards every subscription. Never relax it to "any https".
@@ -149,6 +154,8 @@ npx prisma migrate deploy && npm run db:generate
 ```
 
 The database must be UTF-8 (`db:start` and the e2e setup create it so; `db:start` warns otherwise). Enum values added with `ALTER TYPE … ADD VALUE` can't be used in the same transaction, so don't backfill them in the migration that adds them.
+
+A migration that creates a table also enables row-level security on it (`ALTER TABLE "X" ENABLE ROW LEVEL SECURITY;`, no policies). On Supabase the Data API would otherwise serve the table to anyone; the API connects as the owner or a `BYPASSRLS` role, so it's unaffected. The e2e setup fails on any table without it. Hosted databases: `docs/supabase.md`. `DIRECT_URL`, when set, is what `prisma migrate` talks to, so never run `migrate dev` or `db:reset` with it pointing at a hosted database.
 
 **Indexes:** check a new query's plan on `sokoni_perf` (`EXPLAIN ANALYZE`) before and after adding one. Search indexes are trigram GIN indexes declared in the schema (`@@index([title(ops: raw("gin_trgm_ops"))], type: Gin)`); `contains` with `mode: 'insensitive'` uses them. Prices are 32-bit `Int`s, capped at 2,000,000,000 by the DTOs.
 

@@ -12,6 +12,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 import type { Role } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { useAccountLocale } from './request-locale.js';
 
 export interface AuthUser {
   id: string;
@@ -82,6 +83,7 @@ export class AuthGuard implements CanActivate {
         select: {
           id: true,
           role: true,
+          locale: true,
           tokenVersion: true,
           deletedAt: true,
           ...(payload.sid ? { sessions: { where: { id: payload.sid, revokedAt: null }, select: { id: true } } } : {}),
@@ -91,6 +93,8 @@ export class AuthGuard implements CanActivate {
       if ((payload.ver ?? 0) !== user.tokenVersion) throw new UnauthorizedException('Signed out everywhere. Sign in again.');
       if (payload.sid && !user.sessions?.length) throw new UnauthorizedException('This device was signed out. Sign in again.');
       req.user = { id: user.id, role: user.role, sessionId: payload.sid };
+      // What the API writes back (errors, trust factors) follows the account's language.
+      useAccountLocale(user.locale);
     }
 
     if (required && !req.user) throw new UnauthorizedException('Sign in to do this');

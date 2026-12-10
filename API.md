@@ -6,7 +6,7 @@ Every endpoint the Sokoni frontend needs, with its request and response. The exa
 - **Interactive docs:** `http://localhost:4000/api/docs` (Swagger UI); the OpenAPI JSON is at `/api/docs-json`. On by default in development, off in production unless `SWAGGER_ENABLED=true`.
 - **Uploaded photos** are served outside the prefix: `http://localhost:4000/uploads/<file>`. ID documents are never served there; see [Verification](#verification).
 
-There are 102 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
+There are 103 operations. The [index](#endpoint-index) lists them all, and [How the web app uses this API](#how-the-web-app-uses-this-api) shows where each one is called.
 
 ---
 
@@ -23,6 +23,7 @@ There are 102 operations. The [index](#endpoint-index) lists them all, and [How 
 | Pagination | Paged lists take `?page=1&limit=20` (`limit` is at most 50) and return `{ "items": [...], "total": 12, "page": 1, "limit": 20 }`. |
 | Unknown fields | A request body containing a field the endpoint doesn't accept gets a 400. The validator rejects it rather than silently dropping it. |
 | Rate limits | 120 requests a minute per client IP overall. Tighter limits apply per route: requesting a one-time code (5 a minute), verifying one (10), uploads (30), new listings (20), new chats (20), messages (30), reports and reviews (10 each), verification documents (10). Each phone number also gets at most 5 codes an hour, whatever IP asks. Over a limit you get a 429. |
+| Language | Text the API writes for people (error messages, `trustFactors` labels, `responseTime`) comes in English, French or Swahili. It picks, in order: an `X-Sokoni-Locale: en \| fr \| sw` header (for the language a reader picked while signed out), the signed-in account's `locale`, then `Accept-Language`, then English. Notifications and pushes are always in the recipient's own `locale`. French and Swahili are first drafts. |
 | IDs | Opaque strings. The seed uses the frontend's ids (`u1`, `s1`, `p1`, `l1`, `c1` …), and new records get CUIDs. |
 
 ### Errors
@@ -42,6 +43,8 @@ Validation failures return `message` as an array, one entry per problem:
   "statusCode": 400
 }
 ```
+
+`message` is in the reader's language (see Language above); developer-facing messages, such as the validator's own, stay English. The text can change, so branch on `statusCode` and `code`, never on `message`.
 
 Some errors also carry a machine-readable `code` that the UI can branch on:
 
@@ -304,6 +307,7 @@ interface Page<T> {
 | GET | [`/admin/audit`](#get-adminaudit) | 🛡 | The moderation audit log |
 | GET | [`/admin/sms/usage`](#get-adminsmsusage) | 🛡 `ADMIN` | Texts sent per day, and estimated cost |
 | GET | [`/admin/users`](#staff-tools) | 🛡 `ADMIN` | Find people; list staff |
+| GET | [`/admin/users/:id`](#staff-tools) | 🛡 | One person's record: listings, reports, signals, decisions |
 | PATCH | [`/admin/users/:id/role`](#staff-tools) | 🛡 `ADMIN` | Change someone's role (logged) |
 | GET | [`/admin/duplicates`](#staff-tools) | 🛡 | Live listings that look posted twice |
 | POST | [`/uploads`](#post-uploads) | 🔒 | Upload a photo |
@@ -721,7 +725,7 @@ The web app reads a CSV in the browser (columns `title`, `price`, `currency`, `c
 
 **200** `PublicUser` plus `rating` (the average, 0 when there are no reviews) and `reviewCount`. `phone` is included only if the person sells (a shop or a live listing).
 
-`trustFactors` explains the trust score: every factor with its points, summing to `trustScore` (clamped 0–100). Trust is computed from what happened on Sokoni: a 40-point base, +10 for a confirmed phone, +20 for an ID check, up to +10 for account age, ±10 from reviews (weighted until there are 10), up to +10 for answering buyers within a day, and −10 per listing the trust team took down (at most −30). It is recomputed after messages, reviews, verification decisions and takedowns, and daily for account age. `responseTime` is the median of real replies, and appears only once there are at least 3.
+`trustFactors` explains the trust score: every factor with its points, summing to `trustScore` (clamped 0–100). Trust is computed from what happened on Sokoni: a 40-point base, +10 for a confirmed phone, +20 for an ID check, up to +10 for account age, ±10 from reviews (weighted until there are 10), up to +10 for answering buyers within a day, and −10 per listing the trust team took down (at most −30). It is recomputed after messages, reviews, verification decisions and takedowns, and daily for account age. `responseTime` is the median of real replies, and appears only once there are at least 3. Each factor's `label` and the `responseTime` are in the reader's language; `kind` (`base`, `phone`, `id`, `age`, `reviews`, `replies`, `takedowns`) names the factor in any language.
 
 ```json
 {
@@ -735,12 +739,12 @@ The web app reads a CSV in the browser (columns `title`, `price`, `currency`, `c
   "rating": 3,
   "reviewCount": 1,
   "trustFactors": [
-    { "label": "Starting point for every account", "points": 40 },
-    { "label": "Phone number confirmed", "points": 10 },
-    { "label": "ID checked by Sokoni", "points": 20 },
-    { "label": "On Sokoni for over a year", "points": 10 },
-    { "label": "3.0★ from 1 review", "points": 0 },
-    { "label": "Answers 67% of messages within a day", "points": 7 }
+    { "kind": "base", "label": "Starting point for every account", "points": 40 },
+    { "kind": "phone", "label": "Phone number confirmed", "points": 10 },
+    { "kind": "id", "label": "ID checked by Sokoni", "points": 20 },
+    { "kind": "age", "label": "On Sokoni for over a year", "points": 10 },
+    { "kind": "reviews", "label": "3.0★ from 1 review", "points": 0 },
+    { "kind": "replies", "label": "Answers 67% of messages within a day", "points": 7 }
   ]
 }
 ```
@@ -1369,7 +1373,7 @@ Moderators always see the person's phone: it's what the documents are checked ag
 ]
 ```
 
-`action` is `TAKEDOWN`, `RESTORE`, `DISMISS_REPORTS`, `APPROVE_VERIFICATION` or `REJECT_VERIFICATION`; `targetType` is `listing` or `user`.
+`action` is `TAKEDOWN`, `RESTORE`, `DISMISS_REPORTS`, `APPROVE_VERIFICATION`, `REJECT_VERIFICATION` or `CHANGE_ROLE`; `targetType` is `listing` or `user`.
 
 ### GET /admin/sms/usage
 
@@ -1397,6 +1401,28 @@ The numbers above are an example, not real prices: `unitCost` is whatever `SMS_U
 ```json
 [{ "id": "u1", "name": "Amara Chukwu", "phone": "+2348023148890", "role": "USER", "verified": true, "trustScore": 82, "liveListings": 1, "hasShop": true, "createdAt": "2022-03-11T00:00:00.000Z" }]
 ```
+
+🛡 `GET /admin/users/:id` → one person's record, for deciding about them: who they are, their verification, their listings (every status, newest first, up to 100) with open reports and takedowns, reports against them and by them, how many people blocked them, their reviews, and every staff decision about them or their listings (up to 50, newest first). Moderators and admins; `phone` is sent to admins only, and never for a deleted account. **404** for an unknown id.
+
+```json
+{
+  "id": "u1", "name": "Amara Chukwu", "phone": "+2348023148890", "phoneVerified": true,
+  "role": "USER", "verified": true, "trustScore": 82, "responseTime": "usually replies within an hour",
+  "locale": "en", "createdAt": "2022-03-11T00:00:00.000Z", "deleted": false,
+  "verification": { "status": "APPROVED", "submittedAt": "…", "reviewedAt": "…" },
+  "shop": { "id": "s1", "slug": "amara-styles", "name": "Amara Styles", "isVerified": true },
+  "listings": [{ "listing": "…Listing", "openReports": 1, "takenDownAt": "… (only when a moderator took it down)" }],
+  "listingCounts": { "live": 1, "sold": 2, "expired": 0, "takenDown": 0, "total": 3 },
+  "reportsAgainst": { "open": 1, "actioned": 0, "dismissed": 2 },
+  "reportsFiled": 0,
+  "blockedBy": 0,
+  "reviews": { "count": 12, "average": 4.7 },
+  "audit": ["…AuditEntry, as in GET /admin/audit"],
+  "decisionsMade": 14
+}
+```
+
+`decisionsMade` (staff decisions they recorded) is there only for moderators and admins; `reviews.average` only when there are reviews.
 
 🛡 `ADMIN` `PATCH /admin/users/:id/role` with `{ "role": "MODERATOR", "note": "Joined the trust team" }` → **200** the person, as above. Never your own role (**403**), never the last admin (**400**), and not to the role they already have (**400**). The change and its audit entry (`CHANGE_ROLE`, note `"USER → MODERATOR: Joined the trust team"`) are written together, and the change applies on the person's next request.
 

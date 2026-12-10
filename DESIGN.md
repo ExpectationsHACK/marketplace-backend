@@ -95,7 +95,10 @@ Web push reaches a person's devices while Sokoni is closed. The same moments as 
 
 ## Language
 
-The API speaks English in its error messages (the web app shows them as written). What it writes *to people* outside a request, notifications and pushes, is in their `locale`: `en`, `fr` or `sw`, from `common/i18n.ts`. Category labels in those texts are translated too. Stored notifications keep the language they were written in.
+Every text the API writes for people is in their language: `en`, `fr` or `sw`.
+
+- **In a response** (error messages, trust factors, reply times): the request's `X-Sokoni-Locale` header, else the signed-in account's `locale`, else `Accept-Language`, else English (`common/request-locale.ts`). Errors are thrown in English and translated on the way out by `LocalizedExceptionFilter`, from the table in `common/error-messages.ts`. Validation messages are still English. Clients branch on `code`, never on `message`.
+- **Outside a request** (notifications and pushes): the reader's `User.locale`, from `common/i18n.ts`. Category labels in those texts are translated too. Stored notifications keep the language they were written in.
 
 ## Privacy
 

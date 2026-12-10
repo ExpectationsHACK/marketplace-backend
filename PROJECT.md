@@ -31,7 +31,7 @@ Browsers only ever talk to the web app or the staff console. Both render pages o
 | `DESIGN.md` | The visual system | The API's design rules: shapes, errors, auth, privacy | Where the console follows and departs from the web app |
 | `SYSTEM.md` | How the pieces fit, from the browser's side; PWA; security | Modules, data model, security, configuration, production checklist | Staff sessions, the proxy allowlist, security |
 | `PROJECT.md` | This file | This file | This file |
-| Also | `PRODUCT.md`, `README.md` | `API.md` (every endpoint, 102 operations), `README.md` | `README.md` |
+| Also | `PRODUCT.md`, `README.md` | `API.md` (every endpoint, 103 operations), `README.md` | `README.md` |
 
 ## Run it locally
 
@@ -96,6 +96,7 @@ Sign in to the web app with Amara, the demo seller: `+234 802 314 8890`. The sta
 - Reporting, and moderation: report queue, takedowns and restores, audit log, verification review, SMS usage (in the web app for staff, and in the staff console).
 - Duplicate and spam detection: every uploaded photo is fingerprinted, and staff see listings that share a photo (across sellers first: a common scam) or that one seller reposted.
 - Role management: admins make people moderators or admins, logged, never themselves, never removing the last admin.
+- A record per person in the staff console: their listings with reports and takedowns, verification, blocks, reports filed, reviews and every staff decision about them, with takedown and restore on the spot. Phone numbers there are for admins only.
 
 **Accounts and your data**
 - Phone sign-in with a one-time code, texted through Africa's Talking or Twilio.
@@ -104,7 +105,7 @@ Sign in to the web app with Amara, the demo seller: `+234 802 314 8890`. The sta
 - Download your data (everything Sokoni holds about you, as JSON) and delete your account (everything personal erased; chat partners keep their side under "Deleted account").
 
 **Platform**
-- PostgreSQL, with trigram indexes for search. A local Postgres runs from npm (`npm run db:start`); tests run their own.
+- PostgreSQL, with trigram indexes for search. A local Postgres runs from npm (`npm run db:start`); tests run their own. Ready for Supabase (`docs/supabase.md` in the API): row-level security on every table, TLS checked in production, a connection-pool cap, and `npm run db:check`.
 - Photos re-encoded on upload: upright, metadata (including GPS) stripped, 1600px WebP plus a 480px thumbnail.
 - Uploads stored on disk or in any S3-compatible bucket. SMS spend watch with an optional hard cap.
 - Sentry error tracking in the web app and API (off without a DSN, reports scrubbed).
@@ -137,9 +138,10 @@ Sign in to the web app with Amara, the demo seller: `+234 802 314 8890`. The sta
 | --- | --- |
 | Push and PR | All three repos are on GitHub (private). No pull request is open; the web app's `connect-api` hasn't been merged into its default branch. |
 | CI | The workflows have never run. The web app's browser job needs a `BACKEND_REPO_TOKEN` secret if the API repository is private. The console has no CI yet. |
-| Translations | French and Swahili are first drafts: have native speakers review them before launching in those markets. Still English: text the API writes (error messages, trust factors, response times), CSV import row checks, and the staff pages and console. |
+| Translations | French and Swahili are first drafts: have native speakers review them before launching in those markets. The API now writes its error messages, trust factors and response times in the reader's language too (signed-in: the account's language; signed out: `Accept-Language`, or an `X-Sokoni-Locale` header the web app doesn't send yet). Still English: validator messages, CSV import row checks, and the staff pages and console. |
 | Push on iPhone | Works only for Sokoni added to the Home Screen (iOS 16.4+); not yet tried on a real device. |
 | VAPID keys | Development keys are in the local `.env`. Generate a pair per environment; rotating them drops every subscription. |
+| Supabase | Project `dnrwaxjrumpbmvldzgwx` created. Still to do: run `prisma/supabase-setup.sql`, enforce SSL, turn off the Data API, set `DATABASE_URL`/`DIRECT_URL`, then `db:check` and `prisma migrate deploy`. Nothing has run against it yet. |
 | Live SMS and S3 | Built and tested against fakes; send a real text and a real upload from staging before launch. |
 | Custom domains | Saved as `PENDING`; no DNS or SSL verification yet. |
 | Plans and billing | The plan shows; no prices or limits have been decided, so nothing is enforced. |

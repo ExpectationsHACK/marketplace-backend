@@ -1116,6 +1116,50 @@ describe('staff tools', () => {
     await change(admin.token, member.user.id, 'USER').expect(200);
   });
 
+  it("shows staff one person's record, with the phone number for admins only", async () => {
+    const admin = await signIn('+234 800 000 0001');
+    const seller = await signIn('+256 790 000 190', 'Case Page Seller');
+    const reporter = await signIn('+256 790 000 191', 'Case Page Reporter');
+    const mod = await signIn('+256 790 000 192', 'Case Page Moderator');
+    await prisma.user.update({ where: { id: mod.user.id }, data: { role: 'MODERATOR' } });
+    const post = (title: string) =>
+      api()
+        .post('/api/listings')
+        .set(bearer(seller.token))
+        .send({ category: 'FOR_SALE', title, description: 'Case page check.', price: 1000, currency: 'UGX', city: 'Kampala' })
+        .expect(201);
+    const kept = (await post('Blue bicycle')).body;
+    const removed = (await post('Send deposit first')).body;
+    await api().post(`/api/listings/${kept.id}/reports`).set(bearer(reporter.token)).send({ reason: 'wrong-category' }).expect(201);
+    await api().post(`/api/listings/${removed.id}/reports`).set(bearer(reporter.token)).send({ reason: 'scam' }).expect(201);
+    await api().post(`/api/admin/listings/${removed.id}/takedown`).set(bearer(admin.token)).send({ note: 'Deposit scam' }).expect(200);
+
+    const path = `/api/admin/users/${seller.user.id}`;
+    await api().get(path).set(bearer(reporter.token)).expect(403);
+    await api().get('/api/admin/users/no-such-person').set(bearer(admin.token)).expect(404);
+    const asAdmin = (await api().get(path).set(bearer(admin.token)).expect(200)).body;
+    expect(asAdmin).toMatchObject({
+      name: 'Case Page Seller',
+      phone: expect.stringContaining('256790000190'),
+      role: 'USER',
+      deleted: false,
+      verification: { status: 'NOT_STARTED' },
+      listingCounts: { live: 1, takenDown: 1, total: 2 },
+      reportsAgainst: { open: 1, actioned: 1, dismissed: 0 },
+      reportsFiled: 0,
+    });
+    expect(asAdmin.listings.map((l: { listing: { id: string } }) => l.listing.id)).toEqual([removed.id, kept.id]);
+    expect(asAdmin.listings[0]).toMatchObject({ openReports: 0, takenDownAt: expect.any(String) });
+    expect(asAdmin.listings[1]).toMatchObject({ openReports: 1 });
+    expect(asAdmin.audit).toEqual([expect.objectContaining({ action: 'TAKEDOWN', targetId: removed.id, note: 'Deposit scam' })]);
+    expect(asAdmin).not.toHaveProperty('decisionsMade');
+
+    const asMod = (await api().get(path).set(bearer(mod.token)).expect(200)).body;
+    expect(asMod).not.toHaveProperty('phone');
+    expect((await api().get(`/api/admin/users/${reporter.user.id}`).set(bearer(mod.token)).expect(200)).body.reportsFiled).toBe(2);
+    expect((await api().get(`/api/admin/users/${admin.user.id}`).set(bearer(mod.token)).expect(200)).body.decisionsMade).toBeGreaterThan(0);
+  });
+
   it('finds the same photo posted by different sellers, and reposted titles', async () => {
     const moderator = await signIn('+234 800 000 0001');
     const a = await signIn('+256 790 000 180', 'Original Seller');
@@ -1142,5 +1186,36 @@ describe('staff tools', () => {
     const repost = groups.find((g) => g.listings.some((l) => l.id === r1.id))!;
     expect(repost).toMatchObject({ reason: 'SAME_TITLE', sameSeller: true });
     expect(ids(repost)).toEqual([r1.id, r2.id].sort((x, y) => x.localeCompare(y)));
+  });
+});
+
+describe('languages', () => {
+  it('writes errors in the language asked for: the web app\'s choice, then the account, then the browser', async () => {
+    const missing = () => api().get('/api/listings/no-such-listing');
+    expect((await missing().expect(404)).body).toMatchObject({ statusCode: 404, message: 'Listing not found' });
+    expect((await missing().set('Accept-Language', 'de-DE,fr;q=0.8').expect(404)).body.message).toBe('Annonce introuvable');
+    expect((await missing().set('Accept-Language', 'fr').set('X-Sokoni-Locale', 'sw').expect(404)).body.message).toBe('Tangazo halijapatikana');
+
+    // Refusals from the auth guard and validation messages are translated too, and `code` stays put.
+    expect((await api().get('/api/me').set('Accept-Language', 'fr').expect(401)).body.message).toBe('Connectez-vous pour faire ceci');
+    const invalid = await api().post('/api/auth/otp/request').set('X-Sokoni-Locale', 'sw').send({ phone: 'abc' }).expect(400);
+    expect(invalid.body.message).toContain('Andika namba kamili pamoja na msimbo wa nchi');
+
+    // A signed-in account's saved language wins over the browser's, but not over an explicit choice.
+    const person = await signIn('+254 711 000 777', 'Wanjiru Test');
+    await api().patch('/api/me').set(bearer(person.token)).send({ locale: 'fr' }).expect(200);
+    const gone = () => api().get('/api/conversations/no-such-chat').set(bearer(person.token));
+    expect((await gone().set('Accept-Language', 'en').expect(404)).body.message).toBe('Conversation introuvable');
+    expect((await gone().set('X-Sokoni-Locale', 'en').expect(404)).body.message).toBe('Conversation not found');
+  });
+
+  it('explains trust in the reader\'s language, with stable kinds and the same points', async () => {
+    const en = (await api().get('/api/users/u1').expect(200)).body;
+    const sw = (await api().get('/api/users/u1').set('X-Sokoni-Locale', 'sw').expect(200)).body;
+    type Factor = { kind: string; label: string; points: number };
+    expect(sw.trustFactors.map((f: Factor) => [f.kind, f.points])).toEqual(en.trustFactors.map((f: Factor) => [f.kind, f.points]));
+    expect(en.trustFactors[0]).toEqual({ kind: 'base', label: 'Starting point for every account', points: 40 });
+    expect(sw.trustFactors[0].label).toBe('Mwanzo wa kila akaunti');
+    if (en.responseTime) expect(sw.responseTime).not.toBe(en.responseTime);
   });
 });

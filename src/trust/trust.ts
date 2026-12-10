@@ -1,4 +1,5 @@
 import type { PrismaClient } from '../generated/prisma/client.js';
+import { t, type Locale } from '../common/i18n.js';
 
 // How Sokoni scores trust. Every point comes from something that happened on
 // the platform, never from what a person wrote about themselves, and the
@@ -17,6 +18,9 @@ export interface TrustInputs {
 }
 
 export interface TrustFactor {
+  /** What the points are for, stable across languages (clients may word it themselves). */
+  kind: 'base' | 'phone' | 'id' | 'age' | 'reviews' | 'replies' | 'takedowns';
+  /** The factor in the reader's words. */
   label: string;
   points: number;
 }
@@ -27,40 +31,54 @@ export const MIN_REPLY_SAMPLES = 3;
 const REPLY_WINDOW_DAYS = 180;
 const DAY_MS = 86_400_000;
 
-export function scoreTrust(i: TrustInputs): { score: number; factors: TrustFactor[] } {
-  const factors: TrustFactor[] = [{ label: 'Starting point for every account', points: TRUST_BASE }];
-  if (i.phoneVerified) factors.push({ label: 'Phone number confirmed', points: 10 });
-  if (i.idVerified) factors.push({ label: 'ID checked by Sokoni', points: 20 });
+export function scoreTrust(i: TrustInputs, locale: Locale = 'en'): { score: number; factors: TrustFactor[] } {
+  const factors: TrustFactor[] = [{ kind: 'base', label: t(locale, 'trustBase'), points: TRUST_BASE }];
+  if (i.phoneVerified) factors.push({ kind: 'phone', label: t(locale, 'trustPhone'), points: 10 });
+  if (i.idVerified) factors.push({ kind: 'id', label: t(locale, 'trustId'), points: 20 });
 
   const months = Math.floor(i.accountAgeDays / 30);
   const agePoints = Math.min(10, Math.floor(i.accountAgeDays / 36));
-  if (agePoints > 0) factors.push({ label: months >= 12 ? 'On Sokoni for over a year' : `On Sokoni for ${months} months`, points: agePoints });
+  if (agePoints > 0) {
+    const label = months >= 12 ? t(locale, 'trustAgeYear') : t(locale, 'trustAgeMonths', { months });
+    factors.push({ kind: 'age', label, points: agePoints });
+  }
 
   if (i.reviewCount > 0) {
     // ±10 at the extremes, scaled down until there are 10 reviews to go on.
     const points = Math.round((i.averageRating - 3) * 5 * (Math.min(i.reviewCount, 10) / 10));
-    factors.push({ label: `${i.averageRating.toFixed(1)}★ from ${i.reviewCount} ${i.reviewCount === 1 ? 'review' : 'reviews'}`, points });
+    const vars = { rating: i.averageRating.toFixed(1), count: i.reviewCount };
+    factors.push({ kind: 'reviews', label: t(locale, i.reviewCount === 1 ? 'trustReviewsOne' : 'trustReviewsMany', vars), points });
   }
 
   if (i.replyRate !== null) {
     const points = Math.round(i.replyRate * 10);
-    factors.push({ label: `Answers ${Math.round(i.replyRate * 100)}% of messages within a day`, points });
+    factors.push({ kind: 'replies', label: t(locale, 'trustReplies', { percent: Math.round(i.replyRate * 100) }), points });
   }
 
   if (i.takedowns > 0) {
-    factors.push({ label: `${i.takedowns} ${i.takedowns === 1 ? 'listing' : 'listings'} taken down by Sokoni`, points: -Math.min(30, i.takedowns * 10) });
+    const label = t(locale, i.takedowns === 1 ? 'trustTakedownsOne' : 'trustTakedownsMany', { count: i.takedowns });
+    factors.push({ kind: 'takedowns', label, points: -Math.min(30, i.takedowns * 10) });
   }
 
   const score = Math.max(0, Math.min(100, factors.reduce((sum, f) => sum + f.points, 0)));
   return { score, factors };
 }
 
+const REPLY_KEYS = ['replyHour', 'replyHours', 'replyDay', 'replySlow'] as const;
+
 /** "usually replies within an hour", from the median of actual replies. */
-export function responseTimeLabel(medianMinutes: number): string {
-  if (medianMinutes <= 60) return 'usually replies within an hour';
-  if (medianMinutes <= 6 * 60) return 'usually replies within a few hours';
-  if (medianMinutes <= 24 * 60) return 'usually replies within a day';
-  return 'usually takes more than a day to reply';
+export function responseTimeLabel(medianMinutes: number, locale: Locale = 'en'): string {
+  if (medianMinutes <= 60) return t(locale, 'replyHour');
+  if (medianMinutes <= 6 * 60) return t(locale, 'replyHours');
+  if (medianMinutes <= 24 * 60) return t(locale, 'replyDay');
+  return t(locale, 'replySlow');
+}
+
+/** A stored (English) response time in the reader's language; unknown text passes through. */
+export function localizeResponseTime(stored: string, locale: Locale): string {
+  if (locale === 'en') return stored;
+  const key = REPLY_KEYS.find((k) => t('en', k) === stored);
+  return key ? t(locale, key) : stored;
 }
 
 /**
@@ -97,7 +115,8 @@ export function replyStats(
 }
 
 /** Everything trust is made of, for one person, read from the database. */
-export async function computeTrust(prisma: PrismaClient, userId: string, now = new Date()) {
+/** `locale` words the factors for a reader; what's stored is always English (see localizeResponseTime). */
+export async function computeTrust(prisma: PrismaClient, userId: string, now = new Date(), locale: Locale = 'en') {
   const [user, reviews, takedowns, threads] = await Promise.all([
     prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { phoneVerified: true, verified: true, createdAt: true } }),
     prisma.review.aggregate({ where: { toUserId: userId }, _avg: { rating: true }, _count: true }),
@@ -116,11 +135,11 @@ export async function computeTrust(prisma: PrismaClient, userId: string, now = n
     averageRating: reviews._avg.rating ?? 0,
     replyRate: replies.replyRate,
     takedowns,
-  });
+  }, locale);
   return {
     score,
     factors,
-    responseTime: replies.medianMinutes === null ? null : responseTimeLabel(replies.medianMinutes),
+    responseTime: replies.medianMinutes === null ? null : responseTimeLabel(replies.medianMinutes, locale),
     responseRate: replies.replyRate === null ? null : Math.round(replies.replyRate * 100),
   };
 }

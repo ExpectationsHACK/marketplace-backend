@@ -1,5 +1,6 @@
 import { Global, Injectable, Logger, Module, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { requestLocale } from '../common/request-locale.js';
 import { computeTrust, recomputeAllTrust, recomputeTrust } from './trust.js';
 
 const DAILY_MS = 24 * 60 * 60 * 1000;
@@ -36,8 +37,9 @@ export class TrustService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** The breakdown, worded for the person reading it. */
   explain(userId: string) {
-    return computeTrust(this.prisma, userId);
+    return computeTrust(this.prisma, userId, new Date(), requestLocale());
   }
 
   async sweep() {

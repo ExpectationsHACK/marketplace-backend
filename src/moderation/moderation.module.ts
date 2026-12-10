@@ -150,8 +150,17 @@ export class ModerationService {
     return rows.map(toListing);
   }
 
-  async audit(limit: number): Promise<AuditEntry[]> {
+  /** Newest first. With `about`, only decisions about that person or their listings. */
+  async audit(limit: number, about?: { userId: string; listingIds: string[] }): Promise<AuditEntry[]> {
     const rows = await this.prisma.moderationAction.findMany({
+      where: about
+        ? {
+            OR: [
+              { targetType: 'user', targetId: about.userId },
+              { targetType: 'listing', targetId: { in: about.listingIds } },
+            ],
+          }
+        : undefined,
       include: { actor: { select: sellerSelect } },
       orderBy: { createdAt: 'desc' },
       take: limit,
