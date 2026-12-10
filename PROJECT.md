@@ -2,7 +2,7 @@
 
 The state of the whole project: what it is, how it's split, what's built, what was decided and what's left. This file is identical in all three repositories (`Monorepo frontend`, `Monorepo Backend` and `Monorepo Admin`), so any one tells the whole story. Update every copy together.
 
-Last updated: 2026-10-22.
+Last updated: 2026-12-10.
 
 ## What Sokoni is
 
@@ -15,11 +15,11 @@ A marketplace for African sellers. One seller identity runs both **one-off class
 | | Web app | API | Staff console |
 | --- | --- | --- | --- |
 | Folder | `Monorepo frontend` | `Monorepo Backend` | `Monorepo Admin` |
-| Stack | Next.js 16.4, React 19.2, Tailwind CSS v4, TypeScript; installable (PWA) | NestJS 12 (ESM), Prisma 7, PostgreSQL, TypeScript | Next.js 16.4, React 19.2, Tailwind CSS v4, TypeScript |
+| Stack | Next.js 16.4.5, React 19.2, Tailwind CSS v4, TypeScript; installable (PWA) | NestJS 12 (ESM), Prisma 7, PostgreSQL, TypeScript | Next.js 16.4.5, React 19.2, Tailwind CSS v4, TypeScript |
 | Runs on | port 3000 | port 4000 (`/api`); Postgres on 5433 | port 3010 |
 | Remote | `github.com/ExpectationsHACK/marketplace` | `github.com/ExpectationsHACK/marketplace-backend` | `github.com/ExpectationsHACK/marketplace-admin` |
 | Working branch | `connect-api` (default branch: `redesign/spotify-marketplace`) | `main` | `main` |
-| Push state | `connect-api` is on GitHub; the translation commits after it are local | `main` is pushed | `main` is pushed |
+| Push state | `connect-api` is pushed (not merged into the default branch) | `main` is pushed | `main` is pushed |
 
 Browsers only ever talk to the web app or the staff console. Both render pages on the server from the API and proxy the browser's API calls, adding the session from an httpOnly cookie. The API is the only thing that touches the database and files. See each repo's `SYSTEM.md`.
 
@@ -87,7 +87,7 @@ Sign in to the web app with Amara, the demo seller: `+234 802 314 8890`. The sta
 - Low-data mode: photos load as 480px previews (on, off, or automatic with the browser's data saver); the full photo only on request.
 
 **Languages**
-- English, French and Swahili across the whole app (browsing, listings, shops, profiles, search, chat, posting, ID verification, the seller hub, account and settings) and for notifications and pushes. Prices, dates and "3 days ago" follow the language. The account remembers the choice. The French and Swahili text is a first draft.
+- English, French and Swahili across the whole app (browsing, listings, shops, profiles, search, chat, posting, ID verification, the seller hub, account and settings), for notifications and pushes, and for what the API writes back (error messages, trust factors, reply times). Prices, dates and "3 days ago" follow the language. The account remembers the choice. The French and Swahili text is a first draft.
 
 **Trust and safety**
 - Trust score computed from what happened: verification, account age, reviews, reply speed, takedowns.
@@ -111,7 +111,7 @@ Sign in to the web app with Amara, the demo seller: `+234 802 314 8890`. The sta
 - Sentry error tracking in the web app and API (off without a DSN, reports scrubbed).
 - CI on GitHub Actions for the web app and API (the API's against a Postgres service); Dependabot.
 
-**Tests today:** API 52 unit and 46 end-to-end; web app 38 unit and 21 browser tests (key flows and accessibility scans of 17 pages); staff console 3 unit.
+**Tests today:** API 62 unit and 49 end-to-end; web app 39 unit and 21 browser tests (key flows and accessibility scans of 17 pages); staff console 3 unit.
 
 ## Decisions
 
@@ -131,6 +131,10 @@ Sign in to the web app with Amara, the demo seller: `+234 802 314 8890`. The sta
 | 2026-10-21 | Deleting an account erases everything personal, but keeps the account row as "Deleted account" so the other side of each chat survives. Staff must give up their role first, so the audit log stays whole. |
 | 2026-10-21 | "Verified purchase" is set only by the seller marking a sale to that buyer. Sokoni still never sees money. |
 | 2026-10-21 | A separate staff console app on its own origin and cookies, limited to staff endpoints; the web app's moderation pages stay for now. |
+| 2026-12-03 | Supabase as the hosted Postgres option: only the database moves; the API keeps its own sign-in. Every table has row-level security on, and production insists on a checked TLS connection. |
+| 2026-12-04 | The API writes its own text (errors, trust factors, reply times) in the reader's language; clients branch on `code` and trust-factor `kind`, never on wording. |
+| 2026-12-04 | A person record for staff (`/admin/users/:id`), for moderators and admins. Phone numbers on it are for admins only. |
+| 2026-12-10 | Next.js 16.4.5 in the web app and console, for a security advisory against 16.4.0. |
 
 ## Open items
 
