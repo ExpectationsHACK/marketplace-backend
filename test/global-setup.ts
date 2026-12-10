@@ -30,9 +30,22 @@ export default async function setup() {
   await client.end();
 
   for (const dir of ['test-uploads', 'test-private-uploads']) rmSync(dir, { recursive: true, force: true });
-  const env = { ...process.env, DATABASE_URL: url };
+  // DIRECT_URL too: prisma.config.ts prefers it, and a .env pointing at a hosted database must never be migrated here.
+  const env = { ...process.env, DATABASE_URL: url, DIRECT_URL: url };
   execSync('npx prisma migrate deploy', { env, stdio: 'ignore' });
   execSync('npx tsx prisma/seed.ts', { env, stdio: 'ignore' });
+
+  // Every table keeps row-level security on (see the row_level_security migration): on
+  // Supabase, a table without it is readable by anyone through the Data API.
+  const check = new pg.Client({ connectionString: url });
+  await check.connect();
+  const open = await check.query<{ relname: string }>(
+    "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity ORDER BY 1",
+  );
+  await check.end();
+  if (open.rowCount) {
+    throw new Error(`Row-level security is off for: ${open.rows.map((r) => r.relname).join(', ')}. Add ALTER TABLE ... ENABLE ROW LEVEL SECURITY to the migration that creates them.`);
+  }
 
   return async () => {
     // Leave a server we didn't start (someone's running it) alone.

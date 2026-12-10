@@ -25,6 +25,7 @@
     "db:reset": "prisma migrate reset --force && tsx prisma/seed.ts",
     "perf:db": "node scripts/make-perf-db.cjs",
     "perf:bench": "node scripts/bench.cjs",
+    "db:check": "node scripts/db-check.mjs",
     "db:start": "node scripts/db.mjs"
   },
   "dependencies": {

@@ -7,6 +7,8 @@ export interface Env {
   NODE_ENV: 'development' | 'test' | 'production';
   PORT: number;
   DATABASE_URL: string;
+  /** Most connections this process opens (node-postgres pool size). Keep the total across processes under the database's limit. */
+  DATABASE_POOL_MAX: number;
   FRONTEND_ORIGIN: string;
   PUBLIC_BASE_URL: string;
   JWT_SECRET: string;
@@ -107,6 +109,14 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     return typeof raw[key] === 'string' ? (raw[key] as string) : '';
   };
 
+  const databaseUrl = str('DATABASE_URL');
+  if (databaseUrl && nodeEnv === 'production') {
+    const problem = databaseTlsProblem(databaseUrl);
+    if (problem) errors.push(problem);
+  }
+  const poolMax = Number(str('DATABASE_POOL_MAX', '10'));
+  if (!Number.isInteger(poolMax) || poolMax < 1) errors.push('DATABASE_POOL_MAX must be a whole number, 1 or more');
+
   const vapidPublic = str('VAPID_PUBLIC_KEY', '');
   const vapidPrivate = str('VAPID_PRIVATE_KEY', '');
   if (Boolean(vapidPublic) !== Boolean(vapidPrivate)) errors.push('VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY go together: set both, or neither');
@@ -116,7 +126,8 @@ export function validateEnv(raw: Record<string, unknown>): Env {
   const env: Env = {
     NODE_ENV: nodeEnv,
     PORT: port,
-    DATABASE_URL: str('DATABASE_URL'),
+    DATABASE_URL: databaseUrl,
+    DATABASE_POOL_MAX: poolMax,
     FRONTEND_ORIGIN: str('FRONTEND_ORIGIN', 'http://localhost:3000'),
     PUBLIC_BASE_URL: str('PUBLIC_BASE_URL', `http://localhost:${port}`),
     JWT_SECRET: jwtSecret,
@@ -161,6 +172,24 @@ export function validateEnv(raw: Record<string, unknown>): Env {
 
   if (errors.length) throw new Error(`Invalid environment:\n- ${errors.join('\n- ')}`);
   return env;
+}
+
+/**
+ * A database on another machine must be reached over TLS that checks the server's
+ * certificate: the connection carries phone numbers, chats and sign-in tokens.
+ * (node-postgres reads sslmode and sslrootcert from the URL.)
+ */
+export function databaseTlsProblem(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return 'DATABASE_URL is not a valid postgresql:// URL';
+  }
+  if (['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)) return null;
+  const mode = parsed.searchParams.get('sslmode');
+  if (mode === 'verify-full' || mode === 'verify-ca') return null;
+  return 'DATABASE_URL must use TLS with a checked certificate in production: add ?sslmode=verify-full (and sslrootcert=<CA file> for a private CA such as the Supabase CA)';
 }
 
 /** "true"/"false", a hop count, or Express's named ranges/IP list ("loopback", "10.0.0.0/8, loopback"). */

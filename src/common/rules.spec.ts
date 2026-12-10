@@ -88,6 +88,17 @@ describe('validateEnv', () => {
     expect(message).toContain('JWT_SECRET must be at least 32 characters');
   });
 
+  it('needs a checked TLS connection to a remote database in production', () => {
+    const prod = { ...base, NODE_ENV: 'production', SMS_PROVIDER: 'twilio', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', TWILIO_FROM: '+15550001' };
+    const remote = 'postgresql://prisma.ref:pw@aws-0-eu-west-2.pooler.supabase.com:5432/postgres';
+    expect(() => validateEnv({ ...prod, DATABASE_URL: remote })).toThrow(/sslmode=verify-full/);
+    expect(() => validateEnv({ ...prod, DATABASE_URL: `${remote}?sslmode=require` })).toThrow(/sslmode=verify-full/);
+    expect(validateEnv({ ...prod, DATABASE_URL: `${remote}?sslmode=verify-full&sslrootcert=/etc/ssl/supabase.crt` }).DATABASE_URL).toContain('verify-full');
+    // A database on the same machine needs no TLS, and development never asks for it.
+    expect(validateEnv(prod).DATABASE_URL).toContain('localhost');
+    expect(validateEnv({ ...base, DATABASE_URL: remote }).DATABASE_POOL_MAX).toBe(10);
+  });
+
   it('refuses to echo OTP codes in production', () => {
     expect(() => validateEnv({ ...base, NODE_ENV: 'production', OTP_DEV_ECHO: 'true' })).toThrow(/OTP_DEV_ECHO must be false/);
   });

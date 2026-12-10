@@ -25,7 +25,7 @@ npm run db:seed               # loads the demo data
 npm run start:dev             # http://localhost:4000/api
 ```
 
-To use a Postgres you already run instead, point `DATABASE_URL` at it and skip `db:start`. The database must be UTF-8.
+To use a Postgres you already run instead, point `DATABASE_URL` at it and skip `db:start`. The database must be UTF-8. Hosting the database on Supabase: [docs/supabase.md](docs/supabase.md).
 
 ### Sign in as the demo seller
 
@@ -64,6 +64,7 @@ Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (a `mailto:` or 
 | `npm run lint` | oxlint, type-aware |
 | `npm run db:generate` | Regenerates the Prisma client after schema changes |
 | `npm run db:seed` | Wipes the data and reloads the demo data |
+| `npm run db:check` | Checks the database `DATABASE_URL` points at: TLS, role, pg_trgm, migrations, row-level security. Changes nothing |
 | `npm run db:reset` | Drops the database, reapplies every migration, then seeds |
 | `npm run perf:db` / `perf:bench` | A large copy of the data (`sokoni_perf`) and timings of the busiest reads |
 

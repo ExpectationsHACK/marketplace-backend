@@ -7,7 +7,7 @@ Sokoni is three applications on one API. The web app and the staff console each 
 | Web app | `Monorepo frontend` (Next.js 16) | Node, port 3000 | Renders every page on the server, proxies the browser's API calls, holds the session cookie |
 | Staff console | `Monorepo Admin` (Next.js 16) | Node, port 3010 | The trust team's queues and tools; staff-only sessions of its own |
 | API | `Monorepo Backend` (this repo, NestJS 12) | Node, port 4000 | All data, rules and files. The only thing that touches the database |
-| Database | PostgreSQL (`DATABASE_URL`); locally `npm run db:start` on port 5433 | — | Users, shops, listings, chats, reviews, verification, codes, push subscriptions, photo fingerprints |
+| Database | PostgreSQL (`DATABASE_URL`); locally `npm run db:start` on port 5433, hosted on Supabase (`docs/supabase.md`) | — | Users, shops, listings, chats, reviews, verification, codes, push subscriptions, photo fingerprints |
 | Push services | The browsers' own (Google, Mozilla, Microsoft, Apple) | — | Deliver web push to people's devices |
 | Files | `UPLOAD_DIR` / `PRIVATE_UPLOAD_DIR`, or an S3-compatible bucket (`public/`, `private/`) | `STORAGE_DRIVER` | Uploaded images (re-encoded, with thumbnails) and documents |
 
@@ -128,6 +128,8 @@ Listing expiry is computed from `expiresAt`, moderator takedowns are recorded in
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `DATABASE_URL` | — | Required. A UTF-8 PostgreSQL database; locally `postgresql://sokoni:sokoni-dev-only@localhost:5433/sokoni` |
+| `DIRECT_URL` | unset | What `prisma migrate` and studio connect to, when set (Prisma's own TLS parameters). The e2e setup pins it to the test database. Never run `migrate dev` or `db:reset` with it pointing at a hosted database |
+| `DATABASE_POOL_MAX` | `10` | Connections per API process. Keep it times the number of processes under the database's limit; connecting gives up after 10 seconds |
 | `TEST_DATABASE_URL` | unset | For the e2e suite: use this server instead of starting one (CI's service container). Its schema is wiped |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset | Web push. Both keys or neither; the subject is a `mailto:` or `https:` address |
 | `JWT_SECRET` | — | Required, at least 32 characters. Also keys the code hashes |
@@ -157,7 +159,7 @@ Before real users, all of these are required:
 1. **Keep the API off the public internet.** Only the web app should reach it. Set `TRUST_PROXY` to the web app's address range.
 2. **Put the web app behind a proxy or load balancer that appends `X-Forwarded-For`,** and terminate HTTPS there. Otherwise every visitor shares the web server's rate limit, or can forge their own address.
 3. **Secrets:** a long random `JWT_SECRET`, `OTP_DEV_ECHO=false`, `NODE_ENV=production`, `JWT_EXPIRES_IN=15m`.
-4. **A managed Postgres** (UTF-8, TLS, backups, point-in-time recovery). Run `npx prisma migrate deploy` on each release.
+4. **A managed Postgres** (UTF-8, TLS, backups, point-in-time recovery). Run `npx prisma migrate deploy` on each release. In production the API refuses a remote `DATABASE_URL` without `sslmode=verify-full` (or `verify-ca`). On Supabase, follow `docs/supabase.md`: the API's own `prisma` role, the Data API off, "Enforce SSL" on; every table has row-level security, so the Data API serves nothing even if it's left on. `npm run db:check` checks a database before you switch to it.
 5. **Object storage:** `STORAGE_DRIVER=s3` with a private bucket (or a separate `S3_PRIVATE_BUCKET` for documents).
 6. **An SMS provider:** `SMS_PROVIDER=africastalking` or `twilio` with its keys (the server won't start in production on `log`). Set `SMS_UNIT_COST`, a `SMS_DAILY_ALERT_AT` you'd want to hear about, and a `SMS_DAILY_CAP` well above a normal day, since toll fraud targets one-time-code endpoints.
 7. **A shared rate-limit store and live-update bus** (Redis, or Postgres `LISTEN/NOTIFY` for the bus) once there's more than one API process.
