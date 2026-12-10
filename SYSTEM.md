@@ -28,12 +28,13 @@ Sokoni is three applications on one API. The web app and the staff console each 
 **A request goes through, in order:**
 
 1. Express, with `trust proxy` (`TRUST_PROXY`). Every route is under `/api` except `GET /uploads/:name` (public photos).
+   `LocaleMiddleware` opens a per-request scope holding the reader's language: `X-Sokoni-Locale`, else `Accept-Language` (the auth guard swaps in the signed-in account's `locale`).
 2. The throttler guard, which limits per client IP, with tighter limits on some routes.
-3. The auth guard. It verifies any bearer token, re-reads the user with its token version and the token's session, and enforces `@RequireAuth` and `@RequireRoles`.
+3. The auth guard. It verifies any bearer token, re-reads the user with its token version, the token's session and their language, and enforces `@RequireAuth` and `@RequireRoles`.
 4. The validation pipe, which whitelists fields, rejects unknown ones, and transforms types.
 5. The controller and its service, using Prisma.
-6. The mappers, which build response shapes and apply the privacy rules.
-7. `SentryGlobalFilter`, which reports unexpected errors (when `SENTRY_DSN` is set) and hands every error to Nest's exception layer for a consistent body.
+6. The mappers, which build response shapes and apply the privacy rules. Trust-factor labels and reply times are worded in the reader's language (`requestLocale()`); what's stored stays English.
+7. `LocalizedExceptionFilter`, which translates people-facing error messages (`common/error-messages.ts`, keyed by the English text; `code` never changes), then hands over to `SentryGlobalFilter`, which reports unexpected errors (when `SENTRY_DSN` is set) and writes a consistent body.
 
 **Modules:**
 
@@ -55,7 +56,7 @@ Sokoni is three applications on one API. The web app and the staff console each 
 | `realtime` | `RealtimeService` and `GET /me/events`: server-sent events telling a user a chat or their notifications changed (global, in-process) |
 | `push` | `PushService`: web push (VAPID) to every device a person subscribed, in their language; endpoint allowlist; gone subscriptions dropped (global) |
 | `account` | `GET /me/export` (everything about me) and `DELETE /me` (erase everything personal, keep the row as "Deleted account") |
-| `staff` | Role management (`/admin/users`), duplicate and spam detection (`/admin/duplicates`) from photo fingerprints and repeated titles |
+| `staff` | Role management (`/admin/users`), one person's record for the trust team (`/admin/users/:id`: listings, reports, blocks, reviews, decisions; the phone for admins only), duplicate and spam detection (`/admin/duplicates`) from photo fingerprints and repeated titles |
 
 **Data model, in brief:**
 
@@ -106,6 +107,8 @@ Listing expiry is computed from `expiresAt`, moderator takedowns are recorded in
 | SMS pumping (bots texting premium numbers to run up the bill) | Per-number code limits, a daily count with an admin alert, and an optional hard cap. Codes a signed-in account sends to other numbers (a shop's new WhatsApp number) are capped at 5 a day per account, whatever the numbers |
 | Photos revealing where someone lives | Every public photo is re-encoded with all metadata, GPS included, removed |
 | Decompression bombs | Images over 40 megapixels are refused before decoding |
+| Supabase's Data API serving tables to anyone with the project's anon key | Every table has row-level security on with no policies; the e2e setup fails if a table doesn't. The API connects as its own role, which bypasses it |
+| Database traffic read or redirected on the way | Production refuses a remote `DATABASE_URL` without `sslmode=verify-full` (or `verify-ca`) |
 | Personal data in error reports | Sentry reports are scrubbed of cookies, headers, bodies and query strings; phones masked |
 | One account holding open thousands of live connections | At most 10 live-update streams per account (`MAX_STREAMS_PER_USER`); more get a 429 and fall back to polling |
 | A signed-out device still hearing live updates | Every way a session ends (sign out, sign out a device, sign out everywhere, a stolen refresh token detected) closes its streams |
@@ -113,6 +116,7 @@ Listing expiry is computed from `expiresAt`, moderator takedowns are recorded in
 | Push endpoints used to make the API call arbitrary addresses (SSRF) | Only https endpoints on the browsers' push-service hosts are accepted |
 | Notifications reaching a device after sign-out | Each subscription belongs to a session; ending the session deletes it, and sign-out on the device unsubscribes it too |
 | A role change with no record | The role and its audit entry are written in one transaction; nobody changes their own role, and the last admin stays |
+| A moderator collecting people's phone numbers from the person record | `GET /admin/users/:id` sends the phone to admins only, and never for a deleted account |
 | Staff erasing their tracks by deleting their account | Staff accounts can't be deleted until an admin removes the role |
 | A deleted person's data lingering | Deletion erases profile, phone, email, photos, ID documents (from storage too), listings, shop, reviews, saves, sessions and push subscriptions; their messages stay only in the other person's chat |
 | A copied photo posted as someone else's item | Every upload is fingerprinted; staff see listings sharing a photo across sellers first |

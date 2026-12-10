@@ -14,7 +14,7 @@ How the API looks from the outside, and why. `API.md` lists every endpoint. This
 
 - **Base path `/api`.** Plural nouns: `/listings`, `/storefronts`, `/products`, `/users`, `/conversations`.
 - **`/me/...`** is everything about the signed-in person: profile, shop, listings, dashboard, library, notifications, saved searches, blocks, sessions, verification and the live event stream. It never takes a user id.
-- **Admin routes live under `/admin/...`**, behind roles: verifications, reports, takedowns, the audit log and SMS usage (admins only).
+- **Admin routes live under `/admin/...`**, behind roles: verifications, reports, takedowns, the audit log, people (a person's record at `/admin/users/:id`), duplicates and SMS usage (admins only).
 - **Ids are opaque strings** (CUIDs; the seed keeps the frontend's `u1`, `l1`…). Shops are addressed by slug for reading (`/storefronts/:slug`, as in shareable links) and by id for writing (`PATCH /storefronts/:id`), so a rename can't break a write.
 - **Actions that aren't plain field edits are sub-resources posted to:** `/listings/:id/renew`, `/listings/:id/reports`, `/conversations/:id/read`, `/conversations/:id/offers`, `/storefronts/:id/products/bulk`, `/storefronts/:id/whatsapp/request` and `/confirm`, `/me/verification/submit`.
 - **A state change on a sub-record is a `PUT` of the new state:** `PUT /conversations/:id/offers/:messageId` with `{ status }`, `PUT /reviews/:id/reply`.
@@ -47,6 +47,7 @@ How the API looks from the outside, and why. `API.md` lists every endpoint. This
 - **Money is an integer in whole currency units, plus a `currency` code** (`NGN`, `GHS`, `KES`, `UGX`). There are no floats. No price means "contact for price".
 - **Optional fields are omitted, never `null`.** The exceptions are the dashboard's stats, where `null` means "you have no shop".
 - **Computed values are computed:** a listing reads `EXPIRED` once past `expiresAt`, and nothing stores it.
+- **Text for people comes with a stable key** when a client may need to tell items apart: trust factors carry `kind` (`base`, `phone`, `id`, `age`, `reviews`, `replies`, `takedowns`) beside the translated `label`.
 - **Collections:** feeds that can grow are paged as `{ items, total, page, limit }` (`?page=&limit=`, at most 50); small bounded lists come back as plain arrays. Chat history pages backwards with `?before=<createdAt>&limit=`.
 - **Distances** ("near me") are kilometres, rounded to 0.1, on results only.
 - **Photos** are referenced by path (`/uploads/<id>.webp`). Each has a 480px thumbnail at `/uploads/<id>-480.webp`; it's derived, never stored in a record.
@@ -75,7 +76,7 @@ How the API looks from the outside, and why. `API.md` lists every endpoint. This
   - `POST /auth/logout` ends one session; `POST /auth/logout-all` ends them all and invalidates every access token at once (the account's token version moves on). `GET /me/sessions` lists devices.
   - The web app keeps both tokens in httpOnly cookies and never shows them to page scripts.
 - **Roles are `USER`, `MODERATOR` and `ADMIN`.** Admins change them (`PATCH /admin/users/:id/role`), never their own, never removing the last admin; the seed has one admin.
-  - Staff review verifications, work the report queue, review possible duplicates, and take listings down or restore them; every decision lands in the audit log, written with the change.
+  - Staff review verifications, work the report queue, review possible duplicates, open a person's record, and take listings down or restore them; every decision lands in the audit log, written with the change.
   - They can't edit what sellers wrote, and can't touch shops.
   - Role management and SMS usage are for admins only.
 
@@ -104,7 +105,7 @@ Every text the API writes for people is in their language: `en`, `fr` or `sw`.
 
 | Data | Who sees it |
 | --- | --- |
-| Phone number | The person; anyone, once the person sells (a shop or a live listing); moderators reviewing their verification |
+| Phone number | The person; anyone, once the person sells (a shop or a live listing); moderators reviewing their verification; admins on a person's record (`/admin/users/:id`), never moderators there |
 | Email | The person |
 | ID document, selfie | Moderators, streamed through `/admin/verifications/:userId/files/:kind`, never cached, never given a URL |
 | Chats, offers | The two participants |
